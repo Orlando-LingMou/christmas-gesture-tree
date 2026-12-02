@@ -8,29 +8,68 @@
   <title>圣诞星愿 · A Christmas Constellation</title>
 </head>
 <body>
-  <section class="auth-gate" id="auth-gate" aria-label="访问验证" hidden>
+  <section class="auth-gate" id="auth-gate" aria-label="付费解锁" hidden>
     <div class="gate-backdrop" aria-hidden="true"></div>
     <div class="gate-card">
       <p class="gate-brand"><span aria-hidden="true">✦</span> 圣诞星愿</p>
       <h1 class="gate-title">Merry <em>Christmas</em></h1>
-      <p class="gate-subtitle">此页面已加密保护，请输入访问密码</p>
-      <form class="gate-form" id="gate-form" novalidate>
-        <label class="sr-only" for="gate-password">访问密码</label>
-        <div class="gate-field">
-          <input
-            id="gate-password"
-            type="password"
-            inputmode="numeric"
-            autocomplete="current-password"
-            placeholder="请输入访问密码"
-            maxlength="32"
-            required
-          >
-          <button type="button" class="gate-toggle" id="gate-toggle" aria-label="显示密码" aria-pressed="false">显示</button>
+      <p class="gate-subtitle">极光雪山 3D 手势粒子圣诞树 · 付费一次，本设备永久解锁使用</p>
+
+      <div class="gate-product" id="gate-product">
+        <div class="gate-product-head">
+          <div>
+            <h2 class="gate-product-name">单设备永久解锁通行证</h2>
+            <p class="gate-product-tag">一次付费 · 刷新重开不重复扣费</p>
+          </div>
+          <div class="gate-price" aria-label="价格 0.10 元">
+            <span class="gate-price-currency">¥</span><span class="gate-price-value">0.10</span>
+          </div>
         </div>
-        <button type="submit" class="gold-button" id="gate-submit">解锁进入</button>
+        <ul class="gate-features">
+          <li>3D 极光雪山与冰湖倒影粒子圣诞树</li>
+          <li>自定义专属名字与 5–15 张照片相框挂载</li>
+          <li>隔空手势散开、旋转场景与照片放大预览</li>
+        </ul>
+      </div>
+
+      <div class="gate-pay-method" aria-label="支付方式">
+        <div class="gate-pay-method-info">
+          <span class="alipay-mark" aria-hidden="true">支</span>
+          <div>
+            <strong class="gate-pay-method-title">支付宝支付</strong>
+            <span class="gate-pay-method-desc">支持电脑网页扫码与手机 H5 唤起支付宝</span>
+          </div>
+        </div>
+        <span class="gate-pay-checked" aria-label="已选择支付宝支付">✓ 已选</span>
+      </div>
+
+      <div class="gate-actions">
+        <button type="button" class="gold-button gate-pay-btn" id="gate-pay-btn">
+          使用支付宝支付 ¥0.10 解锁本设备
+        </button>
+        <button type="button" class="outline-button" id="gate-check-pending" hidden>
+          我已完成支付，立即验证解锁
+        </button>
+        <p class="gate-status" id="gate-status" role="status" hidden></p>
         <p class="gate-error" id="gate-error" role="alert" hidden></p>
-      </form>
+      </div>
+
+      <div class="gate-recover">
+        <button type="button" class="text-button gate-recover-toggle" id="gate-recover-toggle" aria-expanded="false">
+          已在本设备支付过？输入订单号找回通行证
+        </button>
+        <form class="gate-recover-form" id="gate-recover-form" hidden novalidate>
+          <label class="sr-only" for="gate-order-input">商户订单号或支付宝交易号</label>
+          <input
+            id="gate-order-input"
+            type="text"
+            placeholder="输入订单号（如 WP_...）或支付宝交易号"
+            autocomplete="off"
+            maxlength="80"
+          >
+          <button type="submit" class="outline-button" id="gate-recover-submit">验证订单并解锁</button>
+        </form>
+      </div>
     </div>
   </section>
 
@@ -38,7 +77,7 @@
     <main class="app">
       <header class="header">
         <a class="brand" href="./" aria-label="圣诞星愿首页"><span aria-hidden="true">✦</span> 圣诞星愿</a>
-        <p>照片和摄像头画面仅在本机处理</p>
+        <p><span class="unlocked-pill">✦ 本设备已永久解锁</span> 照片和摄像头画面仅在本机处理</p>
       </header>
 
       <div class="workspace">
