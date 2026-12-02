@@ -74,7 +74,7 @@ function readSavedPass() {
   return null;
 }
 
-function saveVerifiedPass({ token, outTradeNo = '', amount = '0.10', paidAt = '' }) {
+function saveVerifiedPass({ token, outTradeNo = '', amount = '0.99', paidAt = '' }) {
   safeStorageSet(
     DEVICE_PASS_KEY,
     JSON.stringify({
@@ -230,7 +230,7 @@ async function verifyOrderAndUnlock(orderNo) {
       saveVerifiedPass({
         token: data.devicePassToken,
         outTradeNo: data.order?.outTradeNo || cleanOrderNo,
-        amount: data.order?.totalAmount || '0.10',
+        amount: data.order?.totalAmount || '0.99',
         paidAt: data.order?.paidAt || new Date().toISOString(),
       });
       showStatus('支付已确认！本设备已永久解锁，正在进入圣诞星愿...');
@@ -264,7 +264,7 @@ async function handleUnlockFromUrl() {
       saveVerifiedPass({
         token: unlockPass,
         outTradeNo: verified.outTradeNo || '',
-        amount: verified.amount || '0.10',
+        amount: verified.amount || '0.99',
         paidAt: verified.paidAt || '',
       });
       showStatus('本设备永久通行证已生效，正在开启圣诞星愿...');

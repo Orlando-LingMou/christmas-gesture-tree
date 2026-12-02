@@ -25,25 +25,111 @@ const CROWN_VERTICES = Array.from({ length: 10 }, (_, index) => {
   return [Math.cos(angle) * radius, Math.sin(angle) * radius];
 });
 
+// Intro choreography timings (seconds)
+const INTRO_FLOOR_START = 0.50;
+const INTRO_FLOOR_END = 1.50;
+const INTRO_TRUNK_START = 1.30;
+const INTRO_TRUNK_END = 2.05;
+const INTRO_TREE_START = 1.90;
+const INTRO_TREE_END = 4.15;
+const INTRO_STAR_START = 4.02;
+const INTRO_STAR_END = 4.88;
+const INTRO_GREETING_AT = 4.32;
+const INTRO_TOTAL = 5.10;
+
+const SPIRAL_TURNS = 6.2;
+
+function easeOutCubic(t) {
+  const u = clamp(t, 0, 1);
+  return 1 - Math.pow(1 - u, 3);
+}
+
+function easeInOutSine(t) {
+  const u = clamp(t, 0, 1);
+  return -(Math.cos(Math.PI * u) - 1) / 2;
+}
+
+function easeOutBack(t) {
+  const u = clamp(t, 0, 1);
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+}
+
+function computeIntroProgress(elapsed) {
+  if (elapsed === null || elapsed >= INTRO_TOTAL) {
+    return {
+      active: false,
+      floor: 1,
+      trunk: 1,
+      tree: 1,
+      star: 1,
+      starScalePop: 1,
+      starFlash: 0,
+      cometAlpha: 0,
+      greetingReady: true,
+    };
+  }
+  const floor = easeOutCubic((elapsed - INTRO_FLOOR_START) / (INTRO_FLOOR_END - INTRO_FLOOR_START));
+  const trunk = easeOutCubic((elapsed - INTRO_TRUNK_START) / (INTRO_TRUNK_END - INTRO_TRUNK_START));
+  const tree = easeInOutSine((elapsed - INTRO_TREE_START) / (INTRO_TREE_END - INTRO_TREE_START));
+  const rawStar = clamp((elapsed - INTRO_STAR_START) / (INTRO_STAR_END - INTRO_STAR_START), 0, 1);
+  const star = easeOutCubic(rawStar);
+  const starScalePop = rawStar > 0 ? Math.max(0, easeOutBack(rawStar)) : 0;
+  const starFlash = rawStar > 0 && rawStar < 1 ? Math.sin(rawStar * Math.PI) : 0;
+  const cometAlpha =
+    tree > 0.005 && tree < 0.998
+      ? Math.sin(Math.min(1, tree * 8) * Math.PI * 0.5) * (1 - clamp((tree - 0.92) / 0.08, 0, 1))
+      : 0;
+
+  return {
+    active: true,
+    floor,
+    trunk,
+    tree,
+    star,
+    starScalePop,
+    starFlash,
+    cometAlpha,
+    greetingReady: elapsed >= INTRO_GREETING_AT,
+  };
+}
+
+function coneRadiusAt(heightNorm) {
+  return 3.05 * Math.pow(Math.max(0, 1 - heightNorm), .87);
+}
+
+function spiralPositionAt(heightNorm) {
+  const h = clamp(heightNorm, 0, 1);
+  const angle = h * TAU * SPIRAL_TURNS;
+  const radius = coneRadiusAt(h) + 0.08;
+  return [Math.cos(angle) * radius, h * 7.6 - 3.7, Math.sin(angle) * radius];
+}
+
 function particleField(amount, sample, animated = false) {
   const positions = [];
   const dispersed = [];
   const colors = [];
   const sizes = [];
   const phases = [];
+  const reveals = [];
+  const kinds = [];
   for (let i = 0; i < amount; i++) {
-    const { from, to = from, color, size } = sample(i);
+    const { from, to = from, color, size, reveal = 0, kind = 0 } = sample(i);
     positions.push(...from);
     dispersed.push(...to);
     colors.push(color.r, color.g, color.b);
     sizes.push(size);
     phases.push(Math.random() * TAU);
+    reveals.push(reveal);
+    kinds.push(kind);
   }
 
   const geometry = new THREE.BufferGeometry();
   for (const [name, array, itemSize] of [
     ['position', positions, 3], ['dispersed', dispersed, 3],
-    ['tone', colors, 3], ['size', sizes, 1], ['phase', phases, 1]
+    ['tone', colors, 3], ['size', sizes, 1], ['phase', phases, 1],
+    ['reveal', reveals, 1], ['partKind', kinds, 1]
   ]) {
     geometry.setAttribute(name, new THREE.Float32BufferAttribute(array, itemSize));
   }
@@ -54,34 +140,72 @@ function particleField(amount, sample, animated = false) {
     depthWrite: false,
     uniforms: {
       time: { value: 0 }, spread: { value: 0 }, pixels: { value: 1 },
-      opacity: { value: animated ? 1 : 0.78 }, drift: { value: animated ? 1 : 0 }
+      opacity: { value: animated ? 1 : 0.78 }, drift: { value: animated ? 1 : 0 },
+      uFloorProgress: { value: 1 },
+      uTrunkProgress: { value: 1 },
+      uTreeProgress: { value: 1 },
+      uIntroActive: { value: 0 }
     },
     vertexShader: `
       attribute vec3 dispersed, tone;
-      attribute float size, phase;
+      attribute float size, phase, reveal, partKind;
       uniform float time, spread, pixels, drift;
+      uniform float uFloorProgress, uTrunkProgress, uTreeProgress, uIntroActive;
       varying vec3 vTone;
       varying float shimmer;
+      varying float vRevealAlpha;
       void main() {
         vec3 p = mix(position, dispersed, spread);
         p.y += sin(phase + time * .9) * spread * drift * .13;
         p.x += cos(phase + time * .7) * spread * drift * .11;
         shimmer = .80 + .22 * sin(time * 1.9 + phase);
-        vTone = tone;
+
+        float alpha = 1.0;
+        float edgeFlare = 0.0;
+        if (partKind > 0.5 && partKind < 1.5) {
+          // Trunk / stump grows upward during Phase 3
+          float band = smoothstep(reveal - 0.14, reveal + 0.04, uTrunkProgress);
+          alpha = band * step(0.001, uTrunkProgress);
+          edgeFlare = uIntroActive * band * (1.0 - smoothstep(reveal + 0.04, reveal + 0.24, uTrunkProgress));
+          p.y -= (1.0 - band) * 0.24 * uIntroActive;
+        } else if (partKind >= 1.5 && partKind < 3.5) {
+          // Tree silhouette, foliage, and spiral ribbon grow bottom-to-top during Phase 4
+          float soft = partKind > 2.5 ? 0.035 : 0.085;
+          float band = smoothstep(reveal - soft, reveal + 0.025, uTreeProgress);
+          alpha = band * step(0.001, uTreeProgress);
+          edgeFlare = uIntroActive * band * (1.0 - smoothstep(reveal + 0.02, reveal + 0.16, uTreeProgress));
+          // Slight radial settle + upward lift as the growth frontier passes
+          float settle = (1.0 - band) * uIntroActive;
+          p.y -= settle * 0.28;
+          p.xz *= 1.0 + settle * 0.10;
+        } else if (partKind >= 3.5) {
+          // Concentric floor circles & spiral base expand radially during Phase 2
+          float band = smoothstep(reveal - 0.18, reveal + 0.05, uFloorProgress);
+          alpha = band * step(0.001, uFloorProgress);
+          edgeFlare = uIntroActive * band * (1.0 - smoothstep(reveal + 0.05, reveal + 0.28, uFloorProgress));
+          float radialScale = mix(0.25, 1.0, uFloorProgress);
+          p.xz *= mix(1.0, radialScale, uIntroActive);
+        }
+
+        vRevealAlpha = alpha;
+        vTone = mix(tone, vec3(0.88, 0.98, 1.0), edgeFlare * 0.28);
         vec4 mv = modelViewMatrix * vec4(p, 1.);
         gl_Position = projectionMatrix * mv;
         float outlineGlow = (1. - step(.01, distance(position, dispersed))) * drift * .32;
-        gl_PointSize = pixels * size * (.94 + shimmer * .20) * (1. + (.25 + outlineGlow) * spread);
+        float flareSize = 1.0 + edgeFlare * 0.25;
+        gl_PointSize = pixels * size * (.94 + shimmer * .20) * (1. + (.25 + outlineGlow) * spread) * flareSize * step(0.01, alpha);
       }`,
     fragmentShader: `
       uniform float opacity;
       varying vec3 vTone;
       varying float shimmer;
+      varying float vRevealAlpha;
       void main() {
+        if (vRevealAlpha < 0.01) discard;
         float radius = length(gl_PointCoord - vec2(.5)) * 2.;
         float light = .92 * exp(-radius * radius * 11.) + .36 * exp(-radius * radius * 2.8);
         light *= 1. - smoothstep(.74, 1., radius);
-        gl_FragColor = vec4(vTone, light * shimmer * opacity);
+        gl_FragColor = vec4(vTone, light * shimmer * opacity * vRevealAlpha);
         #include <colorspace_fragment>
       }`
   });
@@ -94,28 +218,35 @@ function particleField(amount, sample, animated = false) {
 function sampleTree(index) {
   const angle = Math.random() * TAU;
   const height = Math.random();
-  const cone = 3.05 * Math.pow(1 - height, .87);
+  const cone = coneRadiusAt(height);
   const tier = 1 - .24 * ((height * 6) % 1);
   const outline = index % 7 === 0;
   const garland = index % 8 === 0;
-  const trunk = index % 20 === 1;
+  const trunk = index % 15 === 1;
   const radius = cone * tier * (outline ? .95 : .35 + .65 * Math.sqrt(Math.random()));
   let from = [Math.cos(angle) * radius, height * 7.6 - 3.7, Math.sin(angle) * radius];
   let color = foliage[index % foliage.length];
   let size = 2.15 + Math.random() * 2.85;
+  let reveal = height;
+  let kind = 2;
 
   if (garland) {
     const ribbon = height * TAU * 5.2 + (Math.random() - .5) * .17;
     from = [Math.cos(ribbon) * (cone + .06), from[1], Math.sin(ribbon) * (cone + .06)];
     color = palette[[12, 13, 0, 14, 2][index % 5]];
     size *= 1.48;
+    kind = 3;
   }
   if (trunk) {
-    const trunkRadius = Math.sqrt(Math.random()) * .36;
-    from = [Math.cos(angle) * trunkRadius, -4.28 + height * .8, Math.sin(angle) * trunkRadius];
-    color = palette[5];
+    const trunkHeight = Math.random();
+    const trunkRadius = (0.14 + Math.sqrt(Math.random()) * .28) * (1.12 - trunkHeight * 0.25);
+    from = [Math.cos(angle) * trunkRadius, -4.32 + trunkHeight * .86, Math.sin(angle) * trunkRadius];
+    color = palette[index % 3 === 0 ? 3 : 5];
+    size = 2.2 + Math.random() * 2.4;
+    reveal = trunkHeight;
+    kind = 1;
   }
-  if (index % 23 === 2) {
+  if (!trunk && index % 23 === 2) {
     color = palette[[12, 14, 9, 8, 15][index % 5]];
     size *= 2.35;
   }
@@ -131,21 +262,56 @@ function sampleTree(index) {
       from[2] + Math.sin(azimuth) * flight
     ];
   }
-  return { from, to, color, size };
+  return { from, to, color, size, reveal, kind };
 }
 
-function sampleFloor(index) {
+function sampleSpiralRibbon(index, total) {
+  const h = index / Math.max(1, total - 1);
+  const jitterAngle = (Math.random() - 0.5) * 0.08;
+  const jitterY = (Math.random() - 0.5) * 0.06;
+  const angle = h * TAU * SPIRAL_TURNS + jitterAngle;
+  const radius = coneRadiusAt(h) + 0.08 + (Math.random() - 0.5) * 0.05;
+  const from = [Math.cos(angle) * radius, h * 7.6 - 3.7 + jitterY, Math.sin(angle) * radius];
+  const ribbonPalette = [12, 13, 0, 15, 2];
+  return {
+    from,
+    to: from,
+    color: palette[ribbonPalette[index % ribbonPalette.length]],
+    size: 2.35 + Math.random() * 1.9,
+    reveal: h,
+    kind: 3,
+  };
+}
+
+function sampleFloor(index, total) {
+  // Combine crisp concentric circular halo rings (matching progressive intro reference)
+  // with our original aurora-cyan & gold spiraling starlight floor.
+  const floorColors = [12, 13, 14, 15, 0, 16];
+  if (index < total * 0.45) {
+    const ringIndex = index % 4;
+    const baseRadii = [1.35, 2.35, 3.45, 4.65];
+    const ringRadius = baseRadii[ringIndex] + (Math.random() - 0.5) * 0.14;
+    const angle = Math.random() * TAU;
+    return {
+      from: [Math.cos(angle) * ringRadius, -4.44 + Math.sin(angle * 2) * .03, Math.sin(angle) * ringRadius],
+      color: palette[ringIndex === 0 ? 0 : floorColors[index % floorColors.length]],
+      size: ringIndex < 2 ? 1.85 + Math.random() * 1.9 : 1.35 + Math.random() * 1.7,
+      reveal: clamp(ringRadius / 5.2, 0.02, 0.98),
+      kind: 4,
+    };
+  }
   const isSpiral = index % 2 === 0;
   const t = Math.random();
   const angle = isSpiral ? t * TAU * 3.4 + (index % 3) * (TAU / 3) : Math.random() * TAU;
   const ring = isSpiral
     ? .9 + t * 4.4 + (Math.random() - .5) * .18
     : 1.0 + Math.pow(Math.random(), .75) * 5.9;
-  const floorColors = [12, 13, 14, 15, 0, 16];
   return {
     from: [Math.cos(angle) * ring, -4.44 + Math.sin(angle * 2) * .04, Math.sin(angle) * ring],
     color: palette[floorColors[index % floorColors.length]],
-    size: isSpiral ? 1.55 + Math.random() * 2.1 : 1.15 + Math.random() * 1.85
+    size: isSpiral ? 1.55 + Math.random() * 2.1 : 1.15 + Math.random() * 1.85,
+    reveal: clamp((ring - 0.8) / 6.1, 0.02, 0.99),
+    kind: 4,
   };
 }
 
@@ -268,7 +434,7 @@ function photoCard(photo, index, amount) {
   const branchRadius = .22 + 2.85 * Math.pow(1 - heightFraction, .84);
   const orbit = 3.25 + 2.45 * Math.pow(1 - heightFraction, .88);
   return {
-    canvas, width, height: height + .23, index,
+    canvas, width, height: height + .23, index, heightFraction,
     destination: new THREE.Vector3(Math.cos(angle) * orbit, y * 1.12, Math.sin(angle) * orbit),
     origin: new THREE.Vector3(Math.cos(angle) * branchRadius, y, Math.sin(angle) * branchRadius),
     roll: .24 * Math.sin(angle)
@@ -335,19 +501,25 @@ export function createScene(host) {
   const camera = new THREE.OrthographicCamera(-8, 8, 6, -6, .1, 80);
   camera.position.z = 27;
   const sky = particleField(460, sampleSky);
-  const floor = particleField(780, sampleFloor);
+  const floorCount = 1080;
+  const floor = particleField(floorCount, (index) => sampleFloor(index, floorCount));
   floor.rotation.x = .22;
   floor.position.y = 4.44 * (1 - COMPACT_SCALE);
-  const tree = particleField(11500, sampleTree, true);
+  const tree = particleField(12200, sampleTree, true);
+  const ribbonCount = 960;
+  const spiralRibbon = particleField(ribbonCount, (index) => sampleSpiralRibbon(index, ribbonCount), true);
+  const flareTexture = starFlareTexture();
+  const spiralComet = starSprite(flareTexture, 0, 2.2);
+  spiralComet.visible = false;
   const crown = new THREE.Group();
   crown.position.y = CROWN_HEIGHT;
   const crownLights = particleField(CROWN_BODY_POINTS, sampleCrown);
   const crownDust = particleField(CROWN_DUST_POINTS, (index) => sampleCrown(index, true));
-  const starFlare = starSprite(starFlareTexture(), .35, 3.3);
+  const starFlare = starSprite(flareTexture, .35, 3.3);
   crown.add(starFlare, crownLights, crownDust);
   scene.add(sky);
   tableau.add(floor);
-  cloud.add(tree, crown);
+  cloud.add(tree, spiralRibbon, spiralComet, crown);
   const raycaster = new THREE.Raycaster();
   const cardDepth = new THREE.Vector3();
   const inverseRotation = new THREE.Quaternion();
@@ -364,6 +536,10 @@ export function createScene(host) {
   let cloudScale = 1;
   let clock = 0;
   let previousTime;
+  let introElapsed = null;
+  let introGreetingNotified = true;
+  let onGreetingReadyCallback = null;
+  let onIntroFrameCallback = null;
 
   function resize() {
     const { width, height } = host.getBoundingClientRect();
@@ -382,7 +558,9 @@ export function createScene(host) {
     homeX = framing.offsetX;
     homeY = framing.offsetY;
     cloudScale = framing.spreadScale;
-    for (const field of [sky, floor, tree, crownLights, crownDust]) field.material.uniforms.pixels.value = pixelRatio;
+    for (const field of [sky, floor, tree, spiralRibbon, crownLights, crownDust]) {
+      field.material.uniforms.pixels.value = pixelRatio;
+    }
   }
   new ResizeObserver(resize).observe(host);
   resize();
@@ -391,7 +569,17 @@ export function createScene(host) {
   function setMode(next) {
     mode = next;
     targetX = 0;
-    if (mode === 'scatter') cloud.rotation.x = 0;
+    if (mode === 'scatter') {
+      cloud.rotation.x = 0;
+      if (introElapsed !== null) {
+        introElapsed = null;
+        onIntroFrameCallback?.(null);
+        if (!introGreetingNotified) {
+          introGreetingNotified = true;
+          onGreetingReadyCallback?.();
+        }
+      }
+    }
   }
 
   function setPhotos(photos) {
@@ -444,7 +632,39 @@ export function createScene(host) {
     presenting = enabled;
     sky.visible = !enabled;
     floor.visible = true;
+    if (!enabled) {
+      introElapsed = null;
+      introGreetingNotified = true;
+      onIntroFrameCallback?.(null);
+      onGreetingReadyCallback = null;
+      onIntroFrameCallback = null;
+    }
     resize();
+  }
+
+  function playIntro({ onGreetingReady, onIntroFrame } = {}) {
+    onGreetingReadyCallback = onGreetingReady || null;
+    onIntroFrameCallback = onIntroFrame || null;
+    if (reducedMotion.matches) {
+      introElapsed = null;
+      introGreetingNotified = true;
+      onIntroFrameCallback?.(null);
+      onGreetingReadyCallback?.();
+      return;
+    }
+    introElapsed = 0;
+    introGreetingNotified = false;
+    spread = 0;
+    targetX = 0;
+    onIntroFrameCallback?.(0);
+  }
+
+  function cancelIntro() {
+    introElapsed = null;
+    introGreetingNotified = true;
+    onIntroFrameCallback?.(null);
+    onGreetingReadyCallback = null;
+    onIntroFrameCallback = null;
   }
 
   renderer.setAnimationLoop((frameTime) => {
@@ -457,40 +677,83 @@ export function createScene(host) {
     if (!reducedMotion.matches) {
       clock += elapsed;
       if (!isScatter) targetY += elapsed * .19;
+      if (introElapsed !== null) {
+        introElapsed += elapsed;
+        if (introElapsed >= INTRO_TOTAL) {
+          introElapsed = null;
+        }
+        onIntroFrameCallback?.(introElapsed);
+      }
     }
+
+    const intro = computeIntroProgress(introElapsed);
+    if (intro.greetingReady && !introGreetingNotified) {
+      introGreetingNotified = true;
+      onGreetingReadyCallback?.();
+    }
+
     spread = damp(spread, isScatter ? 1 : 0, motion, duration);
     tableau.position.x = damp(tableau.position.x, isScatter ? 0 : homeX, motion, duration);
     tableau.position.y = damp(tableau.position.y, isScatter ? 0 : homeY, motion, duration);
     cloud.scale.setScalar(COMPACT_SCALE + (cloudScale - COMPACT_SCALE) * spread);
     floor.rotation.y = clock * .16;
-    floor.material.uniforms.opacity.value = (presenting ? .86 : .76) * (1 - spread * .72);
+    floor.material.uniforms.opacity.value = (presenting ? .92 : .76) * (1 - spread * .72) * intro.floor;
+    floor.material.uniforms.uFloorProgress.value = intro.floor;
+    floor.material.uniforms.uIntroActive.value = intro.active ? 1 : 0;
+
+    tree.material.uniforms.uTrunkProgress.value = intro.trunk;
+    tree.material.uniforms.uTreeProgress.value = intro.tree;
+    tree.material.uniforms.uIntroActive.value = intro.active ? 1 : 0;
+
+    spiralRibbon.material.uniforms.uTreeProgress.value = intro.tree;
+    spiralRibbon.material.uniforms.uIntroActive.value = intro.active ? 1 : 0;
+    spiralRibbon.material.uniforms.opacity.value = (intro.active ? 0.98 : 0.72) * (1 - spread * 0.48);
+
+    if (intro.cometAlpha > 0.01) {
+      const [cx, cy, cz] = spiralPositionAt(intro.tree);
+      spiralComet.visible = true;
+      spiralComet.position.set(cx, cy, cz);
+      spiralComet.material.opacity = intro.cometAlpha * 0.95;
+      spiralComet.scale.setScalar(1.9 + 0.65 * Math.sin(clock * 14));
+    } else {
+      spiralComet.visible = false;
+    }
+
     const shimmer = starShimmer(clock);
-    starFlare.material.opacity = shimmer * (.55 + .45 * spread);
-    const starSize = crownScale(spread);
+    const starVis = intro.star;
+    crown.visible = starVis > 0.01;
+    starFlare.material.opacity = (shimmer * (.55 + .45 * spread) + intro.starFlash * 0.65) * starVis;
+    const starSize = Math.max(0.001, crownScale(spread) * (intro.active ? intro.starScalePop : 1));
     crown.scale.setScalar(starSize);
-    starFlare.scale.setScalar((2.85 + .55 * shimmer + .75 * spread) / starSize);
-    crownLights.material.uniforms.opacity.value = .82 + .35 * spread;
-    crownDust.material.uniforms.opacity.value = .72 + .35 * spread;
+    starFlare.scale.setScalar((2.85 + .55 * shimmer + .75 * spread + intro.starFlash * 1.6) / starSize);
+    crownLights.material.uniforms.opacity.value = (.82 + .35 * spread) * starVis;
+    crownDust.material.uniforms.opacity.value = (.72 + .35 * spread) * starVis;
     const turnSpeed = isScatter ? SCATTER_TURN_RESPONSE : 6;
     cloud.rotation.y = damp(cloud.rotation.y, targetY, turnSpeed, duration);
     cloud.rotation.x = damp(cloud.rotation.x, targetX, turnSpeed, duration);
     inverseRotation.copy(cloud.quaternion).invert();
     crown.quaternion.copy(inverseRotation);
-    for (const field of [sky, floor, tree, crownLights, crownDust]) field.material.uniforms.time.value = clock;
-    tree.material.uniforms.spread.value = crownLights.material.uniforms.spread.value = spread;
+    for (const field of [sky, floor, tree, spiralRibbon, crownLights, crownDust]) {
+      field.material.uniforms.time.value = clock;
+    }
+    tree.material.uniforms.spread.value = spiralRibbon.material.uniforms.spread.value = crownLights.material.uniforms.spread.value = spread;
     crownDust.material.uniforms.spread.value = crownBurst(spread);
     for (const photo of photoGroup.children) {
-      const { origin, destination, roll } = photo.userData;
+      const { origin, destination, roll, heightFraction } = photo.userData;
+      const photoReveal = intro.active
+        ? easeOutCubic((intro.tree - (heightFraction * 0.88)) / 0.16)
+        : 1;
+      photo.visible = photoReveal > 0.01;
       photo.position.lerpVectors(origin, destination, spread);
       photo.position.y += Math.sin(clock * 1.1 + roll * 10) * .12 * spread;
       const depth = cardDepth.copy(photo.position).applyQuaternion(cloud.quaternion).z;
-      photo.scale.setScalar(cardScale(spread, depth));
+      photo.scale.setScalar(cardScale(spread, depth) * photoReveal);
       photo.quaternion.copy(inverseRotation).multiply(photoRotation.setFromAxisAngle(faceAxis, roll));
     }
     renderer.render(scene, camera);
   });
 
-  return { setMode, setPhotos, setPresentation, drag, steer, pick, targetPhoto };
+  return { setMode, setPhotos, setPresentation, playIntro, cancelIntro, drag, steer, pick, targetPhoto };
 }
 
 function createCanvasScene(host) {
@@ -499,10 +762,11 @@ function createCanvasScene(host) {
   if (!context) throw new Error('Canvas 2D is unavailable.');
   host.append(canvas);
 
-  const makeField = (amount, sample) => Array.from({ length: amount }, (_, index) => sample(index));
+  const makeField = (amount, sample) => Array.from({ length: amount }, (_, index) => sample(index, amount));
   const sky = makeField(220, sampleSky);
-  const floor = makeField(350, sampleFloor);
-  const tree = makeField(3800, sampleTree);
+  const floor = makeField(520, sampleFloor);
+  const tree = makeField(3900, sampleTree);
+  const ribbon = makeField(320, sampleSpiralRibbon);
   const rotation = new THREE.Euler(0, 0, 0, 'XYZ');
   const quaternion = new THREE.Quaternion();
   const point = new THREE.Vector3();
@@ -538,6 +802,10 @@ function createCanvasScene(host) {
   let clock = 0;
   let cards = [];
   let positionedCards = [];
+  let introElapsed = null;
+  let introGreetingNotified = true;
+  let onGreetingReadyCallback = null;
+  let onIntroFrameCallback = null;
 
   function resize() {
     const bounds = host.getBoundingClientRect();
@@ -560,7 +828,18 @@ function createCanvasScene(host) {
     if (!still) {
       clock += elapsed;
       if (mode === 'tree') targetY += elapsed * .19;
+      if (introElapsed !== null) {
+        introElapsed += elapsed;
+        if (introElapsed >= INTRO_TOTAL) introElapsed = null;
+        onIntroFrameCallback?.(introElapsed);
+      }
     }
+    const intro = computeIntroProgress(introElapsed);
+    if (intro.greetingReady && !introGreetingNotified) {
+      introGreetingNotified = true;
+      onGreetingReadyCallback?.();
+    }
+
     const isScatter = mode === 'scatter';
     spread = damp(spread, isScatter ? 1 : 0, still ? 22 : isScatter ? SCATTER_RESPONSE : REGROUP_RESPONSE, duration);
     const turnSpeed = isScatter ? SCATTER_TURN_RESPONSE : 6;
@@ -584,15 +863,23 @@ function createCanvasScene(host) {
       for (const particle of sky) {
         dot(particle, width / 2 + particle.from[0] * units, height / 2 - particle.from[1] * units, particle.size);
       }
-      context.globalAlpha = .65 * (1 - .77 * spread);
+    }
+    if (intro.floor > 0.01) {
+      const radialScale = intro.active ? 0.25 + 0.75 * intro.floor : 1;
       for (const particle of floor) {
+        if (intro.active && particle.reveal > intro.floor) continue;
         const [fx, fy, fz] = particle.from;
-        dot(particle, centerX + fx * units, centerY - (fy * .97 * COMPACT_SCALE - fz * .22) * units, particle.size);
+        context.globalAlpha = (presenting ? .78 : .65) * (1 - .77 * spread) * intro.floor;
+        dot(particle, centerX + fx * radialScale * units, centerY - (fy * .97 * COMPACT_SCALE - fz * radialScale * .22) * units, particle.size);
       }
     }
 
     for (let i = 0; i < tree.length; i++) {
       const particle = tree[i];
+      if (intro.active) {
+        if (particle.kind === 1 && particle.reveal > intro.trunk) continue;
+        if (particle.kind >= 2 && particle.reveal > intro.tree) continue;
+      }
       const { from, to } = particle;
       point.set(
         from[0] + (to[0] - from[0]) * spread,
@@ -604,40 +891,63 @@ function createCanvasScene(host) {
       const size = particle.size * (1.1 + (.20 + outlineGlow) * spread);
       dot(particle, centerX + point.x * scale, centerY - point.y * scale, size);
     }
-    context.globalAlpha = 1;
-    point.set(0, CROWN_HEIGHT, 0).applyQuaternion(quaternion);
-    const starX = centerX + point.x * scale;
-    const starY = centerY - point.y * scale;
-    const shimmer = starShimmer(clock);
-    const haloSize = (2.55 + .5 * shimmer + .75 * spread) * scale;
-    const starSize = crownScale(spread) * scale;
-    context.globalAlpha = shimmer * (.43 + .54 * spread);
-    context.drawImage(flare, starX - haloSize / 2, starY - haloSize / 2, haloSize, haloSize);
-
-    function drawCrown(particles, expansion, brightness, size) {
-      for (const [index, particle] of particles.entries()) {
-        const { from, to } = particle;
-        const px = starX + (from[0] + (to[0] - from[0]) * expansion) * starSize;
-        const py = starY - (from[1] + (to[1] - from[1]) * expansion) * starSize;
-        const twinkle = .76 + .24 * Math.sin(index * 2.39 + clock * 2.1);
-        context.globalAlpha = Math.min(1, twinkle * brightness);
-        dot(particle, px, py, particle.size * size);
-      }
+    for (let i = 0; i < ribbon.length; i++) {
+      const particle = ribbon[i];
+      if (intro.active && particle.reveal > intro.tree) continue;
+      const { from } = particle;
+      point.set(from[0], from[1], from[2]).applyQuaternion(quaternion);
+      context.globalAlpha = (intro.active ? 0.92 : 0.65) * (1 - spread * 0.45);
+      dot(particle, centerX + point.x * scale, centerY - point.y * scale, particle.size * 1.15);
     }
-    drawCrown(crownDust, crownBurst(spread), .65 + .35 * spread, 1.10 + .44 * spread);
-    drawCrown(crownLights, 0, .74 + .40 * spread, 1.18 + .55 * spread);
+    if (intro.cometAlpha > 0.01) {
+      const [cx, cy, cz] = spiralPositionAt(intro.tree);
+      point.set(cx, cy, cz).applyQuaternion(quaternion);
+      const cometSize = 1.9 * scale;
+      context.globalAlpha = intro.cometAlpha * 0.92;
+      context.drawImage(flare, centerX + point.x * scale - cometSize / 2, centerY - point.y * scale - cometSize / 2, cometSize, cometSize);
+    }
+
+    if (intro.star > 0.01) {
+      context.globalAlpha = 1;
+      point.set(0, CROWN_HEIGHT, 0).applyQuaternion(quaternion);
+      const starX = centerX + point.x * scale;
+      const starY = centerY - point.y * scale;
+      const shimmer = starShimmer(clock);
+      const pop = intro.active ? intro.starScalePop : 1;
+      const haloSize = (2.55 + .5 * shimmer + .75 * spread + intro.starFlash * 1.4) * scale * pop;
+      const starSize = crownScale(spread) * scale * pop;
+      context.globalAlpha = (shimmer * (.43 + .54 * spread) + intro.starFlash * 0.5) * intro.star;
+      context.drawImage(flare, starX - haloSize / 2, starY - haloSize / 2, haloSize, haloSize);
+
+      function drawCrown(particles, expansion, brightness, size) {
+        for (const [index, particle] of particles.entries()) {
+          const { from, to } = particle;
+          const px = starX + (from[0] + (to[0] - from[0]) * expansion) * starSize;
+          const py = starY - (from[1] + (to[1] - from[1]) * expansion) * starSize;
+          const twinkle = .76 + .24 * Math.sin(index * 2.39 + clock * 2.1);
+          context.globalAlpha = Math.min(1, twinkle * brightness * intro.star);
+          dot(particle, px, py, particle.size * size);
+        }
+      }
+      drawCrown(crownDust, crownBurst(spread), .65 + .35 * spread, 1.10 + .44 * spread);
+      drawCrown(crownLights, 0, .74 + .40 * spread, 1.18 + .55 * spread);
+    }
     context.globalCompositeOperation = 'source-over';
     context.globalAlpha = 1;
 
     positionedCards = cards.map((card) => {
+      const photoReveal = intro.active
+        ? easeOutCubic((intro.tree - card.heightFraction * 0.88) / 0.16)
+        : 1;
       point.lerpVectors(card.origin, card.destination, spread);
       point.y += Math.sin(clock * 1.1 + card.roll * 10) * .12 * spread;
       point.applyQuaternion(quaternion);
-      const size = cardScale(spread, point.z) * scale;
-      return { ...card, x: centerX + point.x * scale, y: centerY - point.y * scale,
+      const size = cardScale(spread, point.z) * scale * photoReveal;
+      return { ...card, photoReveal, x: centerX + point.x * scale, y: centerY - point.y * scale,
         z: point.z, screenWidth: card.width * size, screenHeight: card.height * size };
     }).sort((first, second) => first.z - second.z);
     for (const card of positionedCards) {
+      if (card.photoReveal <= 0.01) continue;
       context.save();
       context.translate(card.x, card.y);
       context.rotate(-card.roll);
@@ -651,10 +961,50 @@ function createCanvasScene(host) {
     setMode(next) {
       mode = next;
       targetX = 0;
-      if (mode === 'scatter') x = 0;
+      if (mode === 'scatter') {
+        x = 0;
+        if (introElapsed !== null) {
+          introElapsed = null;
+          onIntroFrameCallback?.(null);
+          if (!introGreetingNotified) {
+            introGreetingNotified = true;
+            onGreetingReadyCallback?.();
+          }
+        }
+      }
     },
     setPresentation(enabled) {
       presenting = enabled;
+      if (!enabled) {
+        introElapsed = null;
+        introGreetingNotified = true;
+        onIntroFrameCallback?.(null);
+        onGreetingReadyCallback = null;
+        onIntroFrameCallback = null;
+      }
+    },
+    playIntro({ onGreetingReady, onIntroFrame } = {}) {
+      onGreetingReadyCallback = onGreetingReady || null;
+      onIntroFrameCallback = onIntroFrame || null;
+      if (reducedMotion.matches) {
+        introElapsed = null;
+        introGreetingNotified = true;
+        onIntroFrameCallback?.(null);
+        onGreetingReadyCallback?.();
+        return;
+      }
+      introElapsed = 0;
+      introGreetingNotified = false;
+      spread = 0;
+      targetX = 0;
+      onIntroFrameCallback?.(0);
+    },
+    cancelIntro() {
+      introElapsed = null;
+      introGreetingNotified = true;
+      onIntroFrameCallback?.(null);
+      onGreetingReadyCallback = null;
+      onIntroFrameCallback = null;
     },
     setPhotos(photos) {
       cards = photos.map((photo, index) => photoCard(photo, index, photos.length));

@@ -54,7 +54,11 @@ try {
 
 function setMode(next) {
   if (mode === next && stage.dataset.mode) return;
-  if (presenting && next === 'scatter') effects.burstGreeting();
+  if (presenting && next === 'scatter') {
+    effects.cancelIntro?.();
+    stage.classList.remove('intro-playing');
+    effects.burstGreeting();
+  }
   handMotion.reset();
   mode = next;
   stage.dataset.mode = mode;
@@ -263,14 +267,27 @@ function setPresentation(enabled) {
   setImmersive(false);
   document.body.classList.toggle('presentation', enabled);
   stage.classList.toggle('presentation-view', enabled);
+  stage.classList.toggle('intro-playing', enabled);
   backToEditor.hidden = !enabled;
   scene?.setPresentation(enabled);
   effects.setPresentation(enabled);
   displayTarget();
   if (enabled) {
     setMode('tree');
+    effects.playIntro?.();
+    if (scene?.playIntro) {
+      scene.playIntro({
+        onIntroFrame: (elapsed) => effects.setIntroElapsed?.(elapsed),
+        onGreetingReady: () => stage.classList.remove('intro-playing'),
+      });
+    } else {
+      stage.classList.remove('intro-playing');
+    }
     generate.blur();
   } else {
+    scene?.cancelIntro?.();
+    effects.cancelIntro?.();
+    stage.classList.remove('intro-playing');
     generate.focus({ preventScroll: true });
   }
 }
