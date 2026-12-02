@@ -10,8 +10,8 @@ export const WEBPAY_CATALOG = Object.freeze([
   {
     id: 'device-pass',
     title: '圣诞星愿 · 单设备永久解锁通行证',
-    description: '支付一次 ¥0.10，本设备永久解锁 3D 极光粒子圣诞树、自定义照片相框与手势互动，刷新或重开无需重复付费',
-    amount: '0.10',
+    description: '支付一次 ¥0.99，本设备永久解锁 3D 极光粒子圣诞树、自定义照片相框与手势互动，刷新或重开无需重复付费',
+    amount: '0.99',
     badge: '一次付费 · 永久使用',
   },
   {

@@ -520,7 +520,7 @@ test('background reconcilePendingOrders resolves unpaid orders when notify_url i
   }
 });
 
-test('single-device ¥0.10 pass issues signed token on confirmed PAID, verifies cleanly, rejects tampered token, and recovers via Alipay query', async () => {
+test('single-device ¥0.99 pass issues signed token on confirmed PAID, verifies cleanly, rejects tampered token, and recovers via Alipay query', async () => {
   const config = makeWebpayConfig();
   let createdOrderNo = '';
   const srv = await startWebpayServer({
@@ -533,7 +533,7 @@ test('single-device ¥0.10 pass issues signed token on confirmed PAID, verifies 
           msg: 'Success',
           out_trade_no: queryOrderNo,
           trade_no: '202612020009999',
-          total_amount: '0.10',
+          total_amount: '0.99',
           trade_status: 'TRADE_SUCCESS',
           seller_id: config.alipay.sellerId,
         };
@@ -550,7 +550,7 @@ test('single-device ¥0.10 pass issues signed token on confirmed PAID, verifies 
     });
     assert.equal(createRes.status, 200);
     const created = await createRes.json();
-    assert.equal(created.order.totalAmount, '0.10');
+    assert.equal(created.order.totalAmount, '0.99');
     createdOrderNo = created.order.outTradeNo;
 
     // Query trade using X-Device-Id confirms PAID and issues signed devicePassToken
@@ -572,7 +572,7 @@ test('single-device ¥0.10 pass issues signed token on confirmed PAID, verifies 
     const verified = await verifyRes.json();
     assert.equal(verified.valid, true);
     assert.equal(verified.outTradeNo, createdOrderNo);
-    assert.equal(verified.amount, '0.10');
+    assert.equal(verified.amount, '0.99');
 
     // Reject tampered token
     const tamperedRes = await fetch(`${srv.baseUrl}/api/webpay/pass/verify`, {

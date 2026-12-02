@@ -5,7 +5,7 @@ const starColors = ['#ffffff', '#c6f6ff', '#8af5ff', '#7cffdf', '#fff0be', '#ccd
 
 export function createPresentationEffects(canvas, greeting) {
   const context = canvas.getContext('2d');
-  if (!context) return { setPresentation() {}, burstGreeting() {} };
+  if (!context) return { setPresentation() {}, playIntro() {}, setIntroElapsed() {}, cancelIntro() {}, burstGreeting() {} };
 
   const night = createNightSky();
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -32,6 +32,16 @@ export function createPresentationEffects(canvas, greeting) {
   const skyFrameInterval = 1000 / 30;
   let sparks = [];
   let burstTime = 0;
+  let introElapsed = null;
+
+  function clamp01(value) {
+    return value < 0 ? 0 : value > 1 ? 1 : value;
+  }
+
+  function smooth01(value) {
+    const u = clamp01(value);
+    return u * u * (3 - 2 * u);
+  }
 
   function resize() {
     const bounds = canvas.getBoundingClientRect();
@@ -48,37 +58,87 @@ export function createPresentationEffects(canvas, greeting) {
   function draw(now) {
     const still = reducedMotion.matches;
     const time = still ? 0 : now / 1000;
-    context.clearRect(0, 0, width, height);
-    context.globalCompositeOperation = 'lighter';
-    night.drawAurora(context, width, height, time, presenting);
+    let backdropAlpha = 1;
+    let floorHaloAlpha = 0;
+    let snowAlpha = 1;
 
-    for (const star of stars) {
-      const x = star.x * width;
-      const y = star.y * height + Math.sin(time * .21 + star.phase) * (star.inBand ? 6 : 2.5);
-      const light = .42 + .48 * (.5 + .5 * Math.sin(time * 1.9 + star.phase));
-      const size = star.size;
-      context.fillStyle = star.color;
-      context.globalAlpha = light * .24;
-      context.beginPath();
-      context.arc(x, y, size * 3.1, 0, TAU);
-      context.fill();
-      context.globalAlpha = Math.min(1, light * 1.05);
-      context.beginPath();
-      context.arc(x, y, size, 0, TAU);
-      context.fill();
-      if (star.sparkle) {
-        const ray = size * (4.1 + light * 2.4);
-        context.globalAlpha = light * .72;
-        context.fillRect(x - ray, y - .45, ray * 2, .9);
-        context.fillRect(x - .45, y - ray, .9, ray * 2);
-      }
+    if (presenting && !still && introElapsed !== null) {
+      backdropAlpha = smooth01((introElapsed - 3.15) / 1.65);
+      floorHaloAlpha = smooth01((introElapsed - 0.50) / 0.90) * (1 - backdropAlpha * 0.65);
+      snowAlpha = smooth01((introElapsed - 0.55) / 0.95);
     }
 
-    night.drawLandscape(context, width, height, time, presenting);
+    context.clearRect(0, 0, width, height);
+    if (backdropAlpha > 0.005) {
+      context.globalCompositeOperation = 'lighter';
+      night.drawAurora(context, width, height, time, presenting);
 
-    context.globalCompositeOperation = 'lighter';
-    night.drawSnow(context, width, height, time, presenting);
-    night.drawRain(context, width, height, time, presenting);
+      for (const star of stars) {
+        const x = star.x * width;
+        const y = star.y * height + Math.sin(time * .21 + star.phase) * (star.inBand ? 6 : 2.5);
+        const light = .42 + .48 * (.5 + .5 * Math.sin(time * 1.9 + star.phase));
+        const size = star.size;
+        context.fillStyle = star.color;
+        context.globalAlpha = light * .24;
+        context.beginPath();
+        context.arc(x, y, size * 3.1, 0, TAU);
+        context.fill();
+        context.globalAlpha = Math.min(1, light * 1.05);
+        context.beginPath();
+        context.arc(x, y, size, 0, TAU);
+        context.fill();
+        if (star.sparkle) {
+          const ray = size * (4.1 + light * 2.4);
+          context.globalAlpha = light * .72;
+          context.fillRect(x - ray, y - .45, ray * 2, .9);
+          context.fillRect(x - .45, y - ray, .9, ray * 2);
+        }
+      }
+
+      night.drawLandscape(context, width, height, time, presenting);
+    }
+
+    // Dramatic pitch-black veil during Phase 1–3 that unveils the aurora-lake scene as the tree completes
+    if (backdropAlpha < 0.995) {
+      context.globalCompositeOperation = 'source-over';
+      context.globalAlpha = 1 - backdropAlpha;
+      context.fillStyle = '#000000';
+      context.fillRect(0, 0, width, height);
+    }
+
+    // Soft circular aurora-cyan & gold base aura during Phase 2–4
+    if (floorHaloAlpha > 0.005 && width && height) {
+      context.save();
+      context.globalCompositeOperation = 'lighter';
+      const cx = width * 0.5;
+      const cy = height * 0.725;
+      const rx = Math.min(width, height) * (0.16 + 0.17 * floorHaloAlpha);
+      const ry = rx * 0.28;
+      context.translate(cx, cy);
+      context.scale(1, ry / rx);
+      const halo = context.createRadialGradient(0, 0, rx * 0.05, 0, 0, rx);
+      halo.addColorStop(0, `rgba(255, 226, 158, ${0.30 * floorHaloAlpha})`);
+      halo.addColorStop(0.45, `rgba(120, 255, 232, ${0.24 * floorHaloAlpha})`);
+      halo.addColorStop(0.78, `rgba(78, 238, 255, ${0.13 * floorHaloAlpha})`);
+      halo.addColorStop(1, 'rgba(78, 238, 255, 0)');
+      context.fillStyle = halo;
+      context.beginPath();
+      context.arc(0, 0, rx, 0, TAU);
+      context.fill();
+      context.restore();
+    }
+
+    if (snowAlpha > 0.005) {
+      context.save();
+      context.globalCompositeOperation = 'lighter';
+      context.globalAlpha = snowAlpha;
+      night.drawSnow(context, width, height, time, presenting);
+      if (backdropAlpha > 0.25) {
+        context.globalAlpha = backdropAlpha;
+        night.drawRain(context, width, height, time, presenting);
+      }
+      context.restore();
+    }
 
     const age = (now - burstTime) / 1000;
     if (age < 1.28) {
@@ -107,7 +167,22 @@ export function createPresentationEffects(canvas, greeting) {
   function setPresentation(enabled) {
     presenting = enabled;
     sparks = [];
+    if (!enabled) introElapsed = null;
     resize();
+  }
+
+  function playIntro() {
+    introElapsed = reducedMotion.matches ? null : 0;
+    draw(performance.now());
+  }
+
+  function setIntroElapsed(seconds) {
+    introElapsed = reducedMotion.matches ? null : seconds;
+  }
+
+  function cancelIntro() {
+    introElapsed = null;
+    draw(performance.now());
   }
 
   resize();
@@ -157,5 +232,5 @@ export function createPresentationEffects(canvas, greeting) {
     burstTime = performance.now();
   }
 
-  return { setPresentation, burstGreeting };
+  return { setPresentation, playIntro, setIntroElapsed, cancelIntro, burstGreeting };
 }
