@@ -1,7 +1,7 @@
 import { createNightSky } from './night-sky.js';
 
 const TAU = Math.PI * 2;
-const starColors = ['#ffe8b8', '#efbd80', '#b1c6ff', '#b3f1de', '#e9b8ff'];
+const starColors = ['#ffffff', '#c6f6ff', '#8af5ff', '#7cffdf', '#fff0be', '#ccd8ff'];
 
 export function createPresentationEffects(canvas, greeting) {
   const context = canvas.getContext('2d');
@@ -9,17 +9,18 @@ export function createPresentationEffects(canvas, greeting) {
 
   const night = createNightSky();
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const stars = Array.from({ length: 250 }, (_, i) => {
+  const stars = Array.from({ length: 300 }, (_, i) => {
     const x = Math.random();
     const inBand = i % 3 !== 0;
+    const rawY = inBand ? .10 + x * .44 + (Math.random() + Math.random() - 1) * .26 : Math.random() * .64;
     return {
       x,
-      y: inBand ? .18 + x * .58 + (Math.random() + Math.random() - 1) * .35 : Math.random(),
-      size: .42 + Math.pow(Math.random(), 2.5) * 1.8,
+      y: Math.max(.02, Math.min(.62, rawY)),
+      size: .5 + Math.pow(Math.random(), 2.3) * 2.1,
       phase: Math.random() * TAU,
       color: starColors[i % starColors.length],
       inBand,
-      sparkle: i % 19 === 0
+      sparkle: i % 13 === 0
     };
   });
   let presenting = false;
@@ -53,26 +54,30 @@ export function createPresentationEffects(canvas, greeting) {
 
     for (const star of stars) {
       const x = star.x * width;
-      const y = star.y * height + Math.sin(time * .19 + star.phase) * (star.inBand ? 8 : 3);
-      const light = .33 + .35 * (.5 + .5 * Math.sin(time * 1.6 + star.phase));
+      const y = star.y * height + Math.sin(time * .21 + star.phase) * (star.inBand ? 6 : 2.5);
+      const light = .42 + .48 * (.5 + .5 * Math.sin(time * 1.9 + star.phase));
       const size = star.size;
       context.fillStyle = star.color;
-      context.globalAlpha = light * .17;
+      context.globalAlpha = light * .24;
       context.beginPath();
-      context.arc(x, y, size * 2.9, 0, TAU);
+      context.arc(x, y, size * 3.1, 0, TAU);
       context.fill();
-      context.globalAlpha = light;
+      context.globalAlpha = Math.min(1, light * 1.05);
       context.beginPath();
       context.arc(x, y, size, 0, TAU);
       context.fill();
       if (star.sparkle) {
-        const ray = size * (3.6 + light * 2);
-        context.globalAlpha = light * .52;
-        context.fillRect(x - ray, y - .42, ray * 2, .84);
-        context.fillRect(x - .42, y - ray, .84, ray * 2);
+        const ray = size * (4.1 + light * 2.4);
+        context.globalAlpha = light * .72;
+        context.fillRect(x - ray, y - .45, ray * 2, .9);
+        context.fillRect(x - .45, y - ray, .9, ray * 2);
       }
     }
 
+    night.drawLandscape(context, width, height, time, presenting);
+
+    context.globalCompositeOperation = 'lighter';
+    night.drawSnow(context, width, height, time, presenting);
     night.drawRain(context, width, height, time, presenting);
 
     const age = (now - burstTime) / 1000;
@@ -134,6 +139,7 @@ export function createPresentationEffects(canvas, greeting) {
 
     const { data } = ink.getImageData(0, 0, mask.width, mask.height);
     const spacing = Math.max(4, Math.round(width / 220));
+    const sparkPalette = ['#ffffff', '#9ef5ff', '#fff1b4', '#ffd066'];
     sparks = [];
     for (let y = 0; y < mask.height; y += spacing) {
       for (let x = 0; x < mask.width; x += spacing) {
@@ -143,8 +149,8 @@ export function createPresentationEffects(canvas, greeting) {
         sparks.push({
           x, y, dx: Math.cos(angle) * speed + (x - width / 2) * .33,
           dy: Math.sin(angle) * speed * .72,
-          size: .62 + Math.random() * 1.45, opacity: .38 + Math.random() * .60,
-          color: Math.random() < .53 ? '#fff1b4' : '#ffb93f'
+          size: .68 + Math.random() * 1.55, opacity: .44 + Math.random() * .56,
+          color: sparkPalette[Math.floor(Math.random() * sparkPalette.length)]
         });
       }
     }

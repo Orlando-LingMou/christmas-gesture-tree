@@ -6,10 +6,11 @@ const clamp = THREE.MathUtils.clamp;
 const damp = THREE.MathUtils.damp;
 
 const palette = [
-  '#ffd385', '#ffb54d', '#ffecb4', '#c48035', '#ffe3a7', '#a76b31',
-  '#36d88d', '#159659', '#70ef9d', '#ff425d', '#d72b42', '#ff7884'
+  '#ffe29e', '#ffc266', '#fff4cc', '#d49547', '#ffebc2', '#b97e3e',
+  '#42ee9f', '#1eb870', '#85ffb8', '#ff5470', '#e63956', '#ff8da0',
+  '#ffffff', '#baf6ff', '#4eeeff', '#78ffe8', '#d6ecff'
 ].map((color) => new THREE.Color(color));
-const foliage = [6, 7, 8, 9, 6, 7, 10, 0, 8, 9, 7, 11].map((index) => palette[index]);
+const foliage = [6, 7, 8, 9, 13, 6, 7, 10, 0, 8, 14, 9, 12, 11].map((index) => palette[index]);
 const COMPACT_SCALE = .78;
 const SCATTER_RESPONSE = 14;
 const REGROUP_RESPONSE = 10;
@@ -53,7 +54,7 @@ function particleField(amount, sample, animated = false) {
     depthWrite: false,
     uniforms: {
       time: { value: 0 }, spread: { value: 0 }, pixels: { value: 1 },
-      opacity: { value: animated ? 1 : 0.68 }, drift: { value: animated ? 1 : 0 }
+      opacity: { value: animated ? 1 : 0.78 }, drift: { value: animated ? 1 : 0 }
     },
     vertexShader: `
       attribute vec3 dispersed, tone;
@@ -65,12 +66,12 @@ function particleField(amount, sample, animated = false) {
         vec3 p = mix(position, dispersed, spread);
         p.y += sin(phase + time * .9) * spread * drift * .13;
         p.x += cos(phase + time * .7) * spread * drift * .11;
-        shimmer = .78 + .22 * sin(time * 1.7 + phase);
+        shimmer = .80 + .22 * sin(time * 1.9 + phase);
         vTone = tone;
         vec4 mv = modelViewMatrix * vec4(p, 1.);
         gl_Position = projectionMatrix * mv;
-        float outlineGlow = (1. - step(.01, distance(position, dispersed))) * drift * .30;
-        gl_PointSize = pixels * size * (.9 + shimmer * .17) * (1. + (.24 + outlineGlow) * spread);
+        float outlineGlow = (1. - step(.01, distance(position, dispersed))) * drift * .32;
+        gl_PointSize = pixels * size * (.94 + shimmer * .20) * (1. + (.25 + outlineGlow) * spread);
       }`,
     fragmentShader: `
       uniform float opacity;
@@ -78,8 +79,8 @@ function particleField(amount, sample, animated = false) {
       varying float shimmer;
       void main() {
         float radius = length(gl_PointCoord - vec2(.5)) * 2.;
-        float light = .83 * exp(-radius * radius * 12.) + .29 * exp(-radius * radius * 3.);
-        light *= 1. - smoothstep(.73, 1., radius);
+        float light = .92 * exp(-radius * radius * 11.) + .36 * exp(-radius * radius * 2.8);
+        light *= 1. - smoothstep(.74, 1., radius);
         gl_FragColor = vec4(vTone, light * shimmer * opacity);
         #include <colorspace_fragment>
       }`
@@ -96,27 +97,27 @@ function sampleTree(index) {
   const cone = 3.05 * Math.pow(1 - height, .87);
   const tier = 1 - .24 * ((height * 6) % 1);
   const outline = index % 7 === 0;
-  const garland = index % 9 === 0;
+  const garland = index % 8 === 0;
   const trunk = index % 20 === 1;
   const radius = cone * tier * (outline ? .95 : .35 + .65 * Math.sqrt(Math.random()));
   let from = [Math.cos(angle) * radius, height * 7.6 - 3.7, Math.sin(angle) * radius];
   let color = foliage[index % foliage.length];
-  let size = 2 + Math.random() * 2.7;
+  let size = 2.15 + Math.random() * 2.85;
 
   if (garland) {
-    const ribbon = height * TAU * 5 + (Math.random() - .5) * .19;
-    from = [Math.cos(ribbon) * cone, from[1], Math.sin(ribbon) * cone];
-    color = palette[index % 2 === 0 ? 0 : 2];
-    size *= 1.38;
+    const ribbon = height * TAU * 5.2 + (Math.random() - .5) * .17;
+    from = [Math.cos(ribbon) * (cone + .06), from[1], Math.sin(ribbon) * (cone + .06)];
+    color = palette[[12, 13, 0, 14, 2][index % 5]];
+    size *= 1.48;
   }
   if (trunk) {
     const trunkRadius = Math.sqrt(Math.random()) * .36;
     from = [Math.cos(angle) * trunkRadius, -4.28 + height * .8, Math.sin(angle) * trunkRadius];
     color = palette[5];
   }
-  if (index % 27 === 2) {
-    color = palette[index % 2 === 0 ? 9 : 8];
-    size *= 2.2;
+  if (index % 23 === 2) {
+    color = palette[[12, 14, 9, 8, 15][index % 5]];
+    size *= 2.35;
   }
 
   // Keep the outline, trunk, and some garland lights in place while the rest fan out.
@@ -134,21 +135,26 @@ function sampleTree(index) {
 }
 
 function sampleFloor(index) {
-  const angle = Math.random() * TAU;
-  const radius = 1.0 + Math.random() * 5.7;
-  const ring = index % 3 === 0 ? 3.2 + (index % 4) * .56 + (Math.random() - .5) * .09 : radius;
+  const isSpiral = index % 2 === 0;
+  const t = Math.random();
+  const angle = isSpiral ? t * TAU * 3.4 + (index % 3) * (TAU / 3) : Math.random() * TAU;
+  const ring = isSpiral
+    ? .9 + t * 4.4 + (Math.random() - .5) * .18
+    : 1.0 + Math.pow(Math.random(), .75) * 5.9;
+  const floorColors = [12, 13, 14, 15, 0, 16];
   return {
-    from: [Math.cos(angle) * ring, -4.44 + Math.sin(angle) * .035, Math.sin(angle) * ring],
-    color: palette[index % 5],
-    size: 1.2 + Math.random() * 1.8
+    from: [Math.cos(angle) * ring, -4.44 + Math.sin(angle * 2) * .04, Math.sin(angle) * ring],
+    color: palette[floorColors[index % floorColors.length]],
+    size: isSpiral ? 1.55 + Math.random() * 2.1 : 1.15 + Math.random() * 1.85
   };
 }
 
 function sampleSky(index) {
+  const skyColors = [12, 13, 14, 15, 16, 2];
   return {
     from: [(Math.random() - .5) * 34, (Math.random() - .5) * 20, -10 + Math.random() * 7],
-    color: palette[index % 6],
-    size: index % 63 === 0 ? 6.5 : 1.12 + Math.random() * 2.5
+    color: palette[skyColors[index % skyColors.length]],
+    size: index % 53 === 0 ? 7.0 : 1.25 + Math.random() * 2.6
   };
 }
 
@@ -172,8 +178,8 @@ function sampleCrown(index, dispersing = false) {
 
   return {
     from, to,
-    color: palette[index % 4 ? 0 : 2],
-    size: 1.7 + Math.random() * 1.4
+    color: palette[[12, 13, 0, 2][index % 4]],
+    size: 1.85 + Math.random() * 1.55
   };
 }
 
@@ -191,26 +197,26 @@ function starFlareTexture() {
   flare.width = flare.height = center * 2;
   const glow = flare.getContext('2d');
   const halo = glow.createRadialGradient(center, center, 0, center, center, center);
-  halo.addColorStop(0, '#fff1b62c');
-  halo.addColorStop(.3, '#ffbd4337');
-  halo.addColorStop(.64, '#ff942615');
-  halo.addColorStop(1, '#ff942600');
+  halo.addColorStop(0, '#ffffff68');
+  halo.addColorStop(.26, '#a6f4ff52');
+  halo.addColorStop(.55, '#ffd77829');
+  halo.addColorStop(1, '#3ce2ff00');
   glow.fillStyle = halo;
   glow.fillRect(0, 0, flare.width, flare.height);
   for (let ray = 0; ray < 8; ray++) {
     const angle = ray * TAU / 8 - Math.PI / 2;
     const x = Math.cos(angle);
     const y = Math.sin(angle);
-    const length = ray % 2 ? 79 : 119;
+    const length = ray % 2 ? 84 : 124;
     const gradient = glow.createLinearGradient(center, center, center + x * length, center + y * length);
-    gradient.addColorStop(0, '#fff6cc00');
-    gradient.addColorStop(.23, ray % 2 ? '#ffdc8c88' : '#fff0aaa5');
-    gradient.addColorStop(1, '#ffe09c00');
+    gradient.addColorStop(0, '#ffffff00');
+    gradient.addColorStop(.20, ray % 2 ? '#a6f2ff9e' : '#ffffffd4');
+    gradient.addColorStop(1, '#8ceeff00');
     glow.fillStyle = gradient;
     glow.beginPath();
-    glow.moveTo(center - y * 1.45, center + x * 1.45);
+    glow.moveTo(center - y * 1.65, center + x * 1.65);
     glow.lineTo(center + x * length, center + y * length);
-    glow.lineTo(center + y * 1.45, center - x * 1.45);
+    glow.lineTo(center + y * 1.65, center - x * 1.65);
     glow.fill();
   }
   return flare;
@@ -436,7 +442,8 @@ export function createScene(host) {
 
   function setPresentation(enabled) {
     presenting = enabled;
-    sky.visible = floor.visible = !enabled;
+    sky.visible = !enabled;
+    floor.visible = true;
     resize();
   }
 
@@ -455,14 +462,15 @@ export function createScene(host) {
     tableau.position.x = damp(tableau.position.x, isScatter ? 0 : homeX, motion, duration);
     tableau.position.y = damp(tableau.position.y, isScatter ? 0 : homeY, motion, duration);
     cloud.scale.setScalar(COMPACT_SCALE + (cloudScale - COMPACT_SCALE) * spread);
-    floor.material.uniforms.opacity.value = .68 * (1 - spread * .77);
+    floor.rotation.y = clock * .16;
+    floor.material.uniforms.opacity.value = (presenting ? .86 : .76) * (1 - spread * .72);
     const shimmer = starShimmer(clock);
-    starFlare.material.opacity = shimmer * (.43 + .54 * spread);
+    starFlare.material.opacity = shimmer * (.55 + .45 * spread);
     const starSize = crownScale(spread);
     crown.scale.setScalar(starSize);
-    starFlare.scale.setScalar((2.55 + .5 * shimmer + .75 * spread) / starSize);
-    crownLights.material.uniforms.opacity.value = .74 + .40 * spread;
-    crownDust.material.uniforms.opacity.value = .65 + .35 * spread;
+    starFlare.scale.setScalar((2.85 + .55 * shimmer + .75 * spread) / starSize);
+    crownLights.material.uniforms.opacity.value = .82 + .35 * spread;
+    crownDust.material.uniforms.opacity.value = .72 + .35 * spread;
     const turnSpeed = isScatter ? SCATTER_TURN_RESPONSE : 6;
     cloud.rotation.y = damp(cloud.rotation.y, targetY, turnSpeed, duration);
     cloud.rotation.x = damp(cloud.rotation.x, targetX, turnSpeed, duration);
