@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: christmas-gesture-tree-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ALIPAY_ENV
+        value: production
+      - key: ALIPAY_GATEWAY
+        value: https://openapi.alipay.com/gateway.do
+      - key: ALIPAY_APP_ID
+        sync: false
+      - key: ALIPAY_SELLER_ID
+        sync: false
+      - key: ALIPAY_SERVICE_ID
+        sync: false
+      - key: ALIPAY_PUBLIC_KEY
+        sync: false
+      - key: ALIPAY_PRIVATE_KEY
+        sync: false
+      - key: A2M_AMOUNT
+        value: "0.10"
+      - key: A2M_RESOURCE_PATH
+        value: /api/a2m/constellation-blessing
+      - key: CORS_ORIGIN
+        value: https://orlando-lingmou.github.io
