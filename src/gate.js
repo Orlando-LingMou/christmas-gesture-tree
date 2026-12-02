@@ -1,112 +1,177 @@
 import './style.css';
 
-const AUTH_SALT = 'christmas-constellation:';
-const EXPECTED_HASH = '44d6c24c532d5aea7d0481cb357851c88ce1b2bf815561214c8653f80f1496d9';
-const SESSION_KEY = 'christmas-tree-auth-v1';
+const DEFAULT_PROD_API_BASE = 'https://christmas-gesture-tree-api-8ho4.onrender.com';
+const DEVICE_ID_KEY = 'christmas-tree-device-id-v1';
+const DEVICE_PASS_KEY = 'christmas-tree-device-pass-v1';
+const PENDING_ORDER_KEY = 'christmas-tree-pending-order-v1';
+const PACKAGE_ID = 'device-pass';
 
-const SHA256_K = [
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
-];
-
-function sha256Fallback(bytes) {
-  const bitLen = bytes.length * 8;
-  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
-  const padded = new Uint8Array(paddedLen);
-  padded.set(bytes);
-  padded[bytes.length] = 0x80;
-  const view = new DataView(padded.buffer);
-  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
-  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
-
-  let h0 = 0x6a09e667;
-  let h1 = 0xbb67ae85;
-  let h2 = 0x3c6ef372;
-  let h3 = 0xa54ff53a;
-  let h4 = 0x510e527f;
-  let h5 = 0x9b05688c;
-  let h6 = 0x1f83d9ab;
-  let h7 = 0x5be0cd19;
-
-  const w = new Uint32Array(64);
-  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
-
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
-    for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-
-    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
-    for (let i = 0; i < 64; i++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-      h = g; g = f; f = e; e = (d + temp1) >>> 0;
-      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
+function resolveApiBase() {
+  const configured = (import.meta.env.VITE_API_BASE || '').trim();
+  if (configured) return configured.replace(/\/+$/, '');
+  const host = window.location.hostname;
+  if (host === '127.0.0.1' || host === 'localhost') {
+    return 'http://127.0.0.1:3000';
   }
-
-  return [h0, h1, h2, h3, h4, h5, h6, h7]
-    .map((n) => n.toString(16).padStart(8, '0'))
-    .join('');
+  return DEFAULT_PROD_API_BASE;
 }
 
-async function sha256Hex(text) {
-  const bytes = new TextEncoder().encode(text);
-  if (globalThis.crypto?.subtle) {
-    const digest = await crypto.subtle.digest('SHA-256', bytes);
-    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  return sha256Fallback(bytes);
-}
+const API_BASE = resolveApiBase();
 
-function readSessionToken() {
+function safeStorageGet(key) {
   try {
-    return sessionStorage.getItem(SESSION_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function writeSessionToken(token) {
+function safeStorageSet(key, value) {
   try {
-    sessionStorage.setItem(SESSION_KEY, token);
+    localStorage.setItem(key, value);
   } catch {
-    // Ignore storage restriction in private browsing modes.
+    // Ignore private browsing storage restrictions.
   }
 }
 
+function safeStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore private browsing storage restrictions.
+  }
+}
+
+function getOrCreateDeviceId() {
+  const existing = safeStorageGet(DEVICE_ID_KEY);
+  if (existing && /^[a-zA-Z0-9_-]{16,96}$/.test(existing)) {
+    return existing;
+  }
+  const bytes = new Uint8Array(18);
+  if (globalThis.crypto?.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  const generated = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  safeStorageSet(DEVICE_ID_KEY, generated);
+  return generated;
+}
+
+function readSavedPass() {
+  const raw = safeStorageGet(DEVICE_PASS_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.token === 'string' && parsed.token.includes('.')) {
+      return parsed;
+    }
+  } catch {
+    // Corrupted storage entry.
+  }
+  return null;
+}
+
+function saveVerifiedPass({ token, outTradeNo = '', amount = '0.10', paidAt = '' }) {
+  safeStorageSet(
+    DEVICE_PASS_KEY,
+    JSON.stringify({
+      token,
+      outTradeNo,
+      amount,
+      paidAt,
+      verifiedAt: new Date().toISOString(),
+    })
+  );
+  safeStorageRemove(PENDING_ORDER_KEY);
+}
+
+function clearSavedPass() {
+  safeStorageRemove(DEVICE_PASS_KEY);
+}
+
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    const data = await response.json().catch(() => ({}));
+    return { response, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function verifyPassWithServer(token, timeoutMs = 8000) {
+  const { response, data } = await fetchJsonWithTimeout(
+    `${API_BASE}/api/webpay/pass/verify`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    },
+    timeoutMs
+  );
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  return data;
+}
+
+function submitAlipayForm(paymentHtml) {
+  const container = document.createElement('div');
+  container.innerHTML = paymentHtml;
+  container.style.position = 'fixed';
+  container.style.top = '0';
+  container.style.left = '0';
+  container.style.width = '100%';
+  container.style.height = '100%';
+  container.style.zIndex = '9999';
+  container.style.background = '#ffffff';
+  document.body.appendChild(container);
+  const form = container.querySelector('form');
+  if (form) {
+    form.submit();
+    return true;
+  }
+  container.remove();
+  return false;
+}
+
 const gate = document.getElementById('auth-gate');
-const form = document.getElementById('gate-form');
-const input = document.getElementById('gate-password');
-const toggleVisibility = document.getElementById('gate-toggle');
-const submitButton = document.getElementById('gate-submit');
-const errorEl = document.getElementById('gate-error');
 const card = gate?.querySelector('.gate-card');
 const template = document.getElementById('app-template');
+const payButton = document.getElementById('gate-pay-btn');
+const checkPendingButton = document.getElementById('gate-check-pending');
+const statusEl = document.getElementById('gate-status');
+const errorEl = document.getElementById('gate-error');
+const recoverToggle = document.getElementById('gate-recover-toggle');
+const recoverForm = document.getElementById('gate-recover-form');
+const orderInput = document.getElementById('gate-order-input');
+const recoverSubmit = document.getElementById('gate-recover-submit');
 
 let unlocked = false;
+
+function showStatus(message) {
+  if (!statusEl) return;
+  statusEl.textContent = message;
+  statusEl.hidden = !message;
+  if (message && errorEl) errorEl.hidden = true;
+}
+
+function showError(message) {
+  if (!errorEl) return;
+  errorEl.textContent = message;
+  errorEl.hidden = !message;
+  if (message && statusEl) statusEl.hidden = true;
+  if (message && card) {
+    card.classList.remove('shake');
+    void card.offsetWidth;
+    card.classList.add('shake');
+  }
+}
 
 async function unlockApp({ instant = false } = {}) {
   if (unlocked) return;
@@ -131,63 +196,192 @@ async function unlockApp({ instant = false } = {}) {
   }
 }
 
-function showError(message) {
-  if (!errorEl) return;
-  errorEl.textContent = message;
-  errorEl.hidden = false;
-  if (card) {
-    card.classList.remove('shake');
-    void card.offsetWidth;
-    card.classList.add('shake');
+function refreshPendingButton() {
+  const pendingOrder = safeStorageGet(PENDING_ORDER_KEY);
+  if (checkPendingButton) {
+    checkPendingButton.hidden = !pendingOrder;
   }
 }
 
-if (readSessionToken() === EXPECTED_HASH) {
-  void unlockApp({ instant: true });
-} else if (gate) {
-  gate.hidden = false;
-  requestAnimationFrame(() => input?.focus());
-
-  toggleVisibility?.addEventListener('click', () => {
-    const revealing = input.type === 'password';
-    input.type = revealing ? 'text' : 'password';
-    toggleVisibility.setAttribute('aria-pressed', String(revealing));
-    toggleVisibility.setAttribute('aria-label', revealing ? '隐藏密码' : '显示密码');
-    toggleVisibility.textContent = revealing ? '隐藏' : '显示';
-    input.focus();
-  });
-
-  input?.addEventListener('input', () => {
-    if (errorEl && !errorEl.hidden) errorEl.hidden = true;
-  });
-
-  form?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (unlocked) return;
-    const value = input.value.trim();
-    if (!value) {
-      showError('请输入访问密码。');
-      input.focus();
-      return;
+async function verifyOrderAndUnlock(orderNo) {
+  const cleanOrderNo = String(orderNo || '').trim();
+  if (!cleanOrderNo) {
+    showError('请输入商户订单号（WP_...）或支付宝交易号。');
+    return false;
+  }
+  showStatus('正在向支付宝核验订单支付状态，请稍候...');
+  try {
+    const payload = cleanOrderNo.startsWith('WP_')
+      ? { outTradeNo: cleanOrderNo }
+      : { tradeNo: cleanOrderNo, outTradeNo: cleanOrderNo };
+    const { response, data } = await fetchJsonWithTimeout(
+      `${API_BASE}/api/webpay/pass/recover`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Device-Id': getOrCreateDeviceId(),
+        },
+        body: JSON.stringify(payload),
+      },
+      25000
+    );
+    if (response.ok && data.businessState === 'PAID' && data.devicePassToken) {
+      saveVerifiedPass({
+        token: data.devicePassToken,
+        outTradeNo: data.order?.outTradeNo || cleanOrderNo,
+        amount: data.order?.totalAmount || '0.10',
+        paidAt: data.order?.paidAt || new Date().toISOString(),
+      });
+      showStatus('支付已确认！本设备已永久解锁，正在进入圣诞星愿...');
+      await unlockApp();
+      return true;
     }
+    showError(data.message || '暂未查询到该订单的已支付记录，如刚完成付款请稍等几秒后重试。');
+    return false;
+  } catch {
+    showError('暂时无法连接支付验证服务（首次唤醒可能需要 15–30 秒），请稍后再试。');
+    return false;
+  }
+}
 
-    submitButton.disabled = true;
+async function handleUnlockFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const unlockPass = params.get('unlock_pass');
+  if (!unlockPass) return false;
+
+  params.delete('unlock_pass');
+  const nextQuery = params.toString();
+  const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`;
+  window.history.replaceState({}, '', cleanUrl);
+
+  if (gate) gate.hidden = false;
+  showStatus('正在核验支付宝付款凭证，请稍候...');
+
+  try {
+    const verified = await verifyPassWithServer(unlockPass, 25000);
+    if (verified?.valid) {
+      saveVerifiedPass({
+        token: unlockPass,
+        outTradeNo: verified.outTradeNo || '',
+        amount: verified.amount || '0.10',
+        paidAt: verified.paidAt || '',
+      });
+      showStatus('本设备永久通行证已生效，正在开启圣诞星愿...');
+      await unlockApp();
+      return true;
+    }
+    showError('支付凭证无效或已退款，请重新支付或使用订单号查询。');
+  } catch {
+    showError('验证服务正在唤醒，请稍后刷新页面或点击下方「我已完成支付，立即验证解锁」。');
+  }
+  return false;
+}
+
+async function bootGate() {
+  // 1. Check freshly returned signed pass from /pay/return
+  if (await handleUnlockFromUrl()) {
+    return;
+  }
+
+  // 2. Check existing single-device permanent pass stored in localStorage
+  const savedPass = readSavedPass();
+  if (savedPass) {
     try {
-      const digest = await sha256Hex(`${AUTH_SALT}${value}`);
-      if (digest === EXPECTED_HASH) {
-        writeSessionToken(EXPECTED_HASH);
-        if (errorEl) errorEl.hidden = true;
-        await unlockApp();
-      } else {
-        showError('密码不正确，请重新输入。');
-        input.select();
-        input.focus();
-        submitButton.disabled = false;
+      const verified = await verifyPassWithServer(savedPass.token, 4500);
+      if (verified?.valid) {
+        await unlockApp({ instant: true });
+        return;
       }
-    } catch (error) {
-      console.error(error);
-      showError('验证失败，请刷新页面后重试。');
-      submitButton.disabled = false;
+      clearSavedPass();
+    } catch {
+      // Backend cold start or offline: allow previously server-verified device pass smoothly.
+      if (savedPass.verifiedAt) {
+        await unlockApp({ instant: true });
+        void verifyPassWithServer(savedPass.token, 20000)
+          .then((check) => {
+            if (check && check.valid === false) {
+              clearSavedPass();
+              window.location.reload();
+            }
+          })
+          .catch(() => {});
+        return;
+      }
     }
+  }
+
+  // 3. Show payment unlock gate
+  if (!gate) return;
+  gate.hidden = false;
+  refreshPendingButton();
+
+  payButton?.addEventListener('click', async () => {
+    if (unlocked) return;
+    payButton.disabled = true;
+    showStatus('正在创建订单并拉起支付宝收银台（首次唤醒后端可能需要 15–30 秒）...');
+    try {
+      const { response, data } = await fetchJsonWithTimeout(
+        `${API_BASE}/api/webpay/orders`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Device-Id': getOrCreateDeviceId(),
+          },
+          body: JSON.stringify({ packageId: PACKAGE_ID }),
+        },
+        45000
+      );
+      if (!response.ok || !data.paymentHtml) {
+        showError(data.message || '创建支付订单失败，请稍后重试。');
+        payButton.disabled = false;
+        return;
+      }
+      if (data.order?.outTradeNo) {
+        safeStorageSet(PENDING_ORDER_KEY, data.order.outTradeNo);
+        refreshPendingButton();
+      }
+      showStatus('订单已创建，正在跳转支付宝收银台...');
+      if (!submitAlipayForm(data.paymentHtml)) {
+        showError('未能打开支付宝支付表单，请稍后重试。');
+        payButton.disabled = false;
+      }
+    } catch {
+      showError('无法连接支付服务，请确认网络畅通后重试。');
+      payButton.disabled = false;
+    }
+  });
+
+  checkPendingButton?.addEventListener('click', async () => {
+    const pendingOrder = safeStorageGet(PENDING_ORDER_KEY);
+    if (!pendingOrder) return;
+    checkPendingButton.disabled = true;
+    await verifyOrderAndUnlock(pendingOrder);
+    checkPendingButton.disabled = false;
+  });
+
+  recoverToggle?.addEventListener('click', () => {
+    if (!recoverForm) return;
+    const opening = recoverForm.hidden;
+    recoverForm.hidden = !opening;
+    recoverToggle.setAttribute('aria-expanded', String(opening));
+    if (opening) {
+      const pendingOrder = safeStorageGet(PENDING_ORDER_KEY);
+      if (pendingOrder && orderInput && !orderInput.value) {
+        orderInput.value = pendingOrder;
+      }
+      orderInput?.focus();
+    }
+  });
+
+  recoverForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (unlocked || !recoverSubmit) return;
+    recoverSubmit.disabled = true;
+    await verifyOrderAndUnlock(orderInput?.value);
+    recoverSubmit.disabled = false;
   });
 }
+
+void bootGate();

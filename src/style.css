@@ -269,18 +269,18 @@ dialog::backdrop { background: #030918d9; backdrop-filter: blur(10px); }
 
 .gate-card {
   position: relative;
-  width: min(100%, 390px);
-  padding: 34px 28px 30px;
-  border-radius: 18px;
+  width: min(100%, 430px);
+  padding: 32px 26px 26px;
+  border-radius: 20px;
   border: 1px solid #68dcff59;
-  background: linear-gradient(180deg, #0b1b3de8 0%, #061028f2 100%);
+  background: linear-gradient(180deg, #0b1b3deb 0%, #061028f5 100%);
   box-shadow: 0 24px 64px #020818b8, 0 0 44px #22d0ff26;
   backdrop-filter: blur(16px);
   text-align: center;
 }
 
 .gate-brand {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   font: 600 .95rem/1.4 "Noto Serif SC", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
   letter-spacing: .18em;
   color: #edf7ff;
@@ -296,7 +296,7 @@ dialog::backdrop { background: #030918d9; backdrop-filter: blur(10px); }
 
 .gate-title {
   margin: 0;
-  font: 400 clamp(2.5rem, 7vw, 3.2rem)/1.12 var(--script-font);
+  font: 400 clamp(2.4rem, 7vw, 3.1rem)/1.12 var(--script-font);
   letter-spacing: .02em;
   color: #f4fdff;
   background: linear-gradient(180deg, #ffffff 8%, #dff9ff 44%, #9aeaff 72%, #fff5d6 98%);
@@ -311,67 +311,216 @@ dialog::backdrop { background: #030918d9; backdrop-filter: blur(10px); }
 }
 
 .gate-subtitle {
-  margin: 12px 0 24px;
+  margin: 10px 0 20px;
   color: var(--muted);
-  font-size: .86rem;
+  font-size: .85rem;
   line-height: 1.55;
 }
 
-.gate-form {
-  display: grid;
+.gate-product {
+  text-align: left;
+  padding: 16px 16px 14px;
+  border-radius: 14px;
+  border: 1px solid #66d8ff42;
+  background: rgba(7, 19, 44, 0.72);
+  margin-bottom: 12px;
+}
+
+.gate-product-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #66d2ff26;
+}
+
+.gate-product-name {
+  margin: 0;
+  font: 600 .98rem/1.35 "Noto Serif SC", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+  color: #f4f9ff;
+}
+
+.gate-product-tag {
+  margin: 4px 0 0;
+  font-size: .76rem;
+  color: var(--ice);
+}
+
+.gate-price {
+  display: flex;
+  align-items: baseline;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gate-price-currency {
+  font-size: .95rem;
+  font-weight: 600;
+  margin-right: 2px;
+}
+
+.gate-price-value {
+  font-size: 1.72rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.gate-features {
+  margin: 11px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: .8rem;
+  color: #c7d9f0;
+}
+
+.gate-features li {
+  position: relative;
+  padding-left: 16px;
+  line-height: 1.45;
+}
+
+.gate-features li::before {
+  content: "✦";
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--gold);
+  font-size: .72rem;
+}
+
+.gate-pay-method {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid #35a8ff75;
+  background: rgba(22, 119, 255, 0.12);
   text-align: left;
 }
 
-.gate-field {
-  position: relative;
+.gate-pay-method-info {
   display: flex;
   align-items: center;
+  gap: 10px;
 }
 
-.gate-field input {
-  width: 100%;
-  min-height: 46px;
-  padding: 10px 60px 10px 14px;
-  border: 1px solid #66d2ff66;
+.alipay-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
-  background: #061026;
-  color: #f4f8ff;
-  font: inherit;
-  font-size: 1rem;
-  letter-spacing: .12em;
+  background: #1677ff;
+  color: #ffffff;
+  font-size: .95rem;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
-.gate-field input::placeholder {
+.gate-pay-method-title {
+  display: block;
+  font-size: .88rem;
+  color: #f4f9ff;
+}
+
+.gate-pay-method-desc {
+  display: block;
+  font-size: .74rem;
   color: var(--muted);
+  margin-top: 2px;
+}
+
+.gate-pay-checked {
+  font-size: .76rem;
+  font-weight: 600;
+  color: #7ee8ff;
+  white-space: nowrap;
+}
+
+.gate-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.gate-pay-btn {
+  min-height: 48px;
+  font-size: .95rem;
   letter-spacing: .02em;
 }
 
-.gate-field input:focus-visible {
-  outline: 2px solid #8cf2ff;
-  outline-offset: 2px;
-}
-
-.gate-toggle {
-  position: absolute;
-  right: 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font-size: .8rem;
-  padding: 6px 8px;
-}
-
-.gate-toggle:hover {
-  color: var(--ice);
+.gate-status {
+  margin: 2px 0 0;
+  color: #9ef2ff;
+  font-size: .82rem;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .gate-error {
   margin: 2px 0 0;
   color: #ff9c92;
-  font-size: .83rem;
+  font-size: .82rem;
+  line-height: 1.5;
   text-align: center;
+}
+
+.gate-recover {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #66d2ff22;
+}
+
+.gate-recover-toggle {
+  padding: 2px 0;
+  font-size: .8rem;
+}
+
+.gate-recover-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  text-align: left;
+}
+
+.gate-recover-form input {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid #66d2ff55;
+  border-radius: 8px;
+  background: #061026;
+  color: #f4f8ff;
+  font: inherit;
+  font-size: .84rem;
+}
+
+.gate-recover-form input::placeholder {
+  color: var(--muted);
+}
+
+.gate-recover-form input:focus-visible {
+  outline: 2px solid #8cf2ff;
+  outline-offset: 2px;
+}
+
+.unlocked-pill {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid #5be49b66;
+  background: rgba(91, 228, 155, 0.14);
+  color: #84f2b8;
+  font-size: .75rem;
+  vertical-align: middle;
 }
 
 .gate-card.shake {
