@@ -269,6 +269,9 @@ export function createWebpayService({ config, repository, alipaySdk, logger = co
   async function queryTrade({ outTradeNo, tradeNo, sessionToken, skipOwnershipCheck = false }) {
     const localOrder = await resolveLocalOrder({ outTradeNo, tradeNo });
     if (!localOrder) {
+      if (skipOwnershipCheck) {
+        return recoverDevicePass({ outTradeNo, tradeNo });
+      }
       return { ok: false, status: 404, code: 'ORDER_NOT_FOUND', message: '未找到对应的商户订单' };
     }
     if (!assertOrderOwnership(localOrder, sessionToken, skipOwnershipCheck)) {
@@ -502,6 +505,32 @@ export function createWebpayService({ config, repository, alipaySdk, logger = co
     }
 
     if (!localOrder) {
+      const sellerMatches =
+        !queryParams.seller_id || expectedSellerMatches(config, queryParams.seller_id, '');
+      const returnedAmount = normalizeAmountText(queryParams.total_amount);
+      if (
+        signatureVerified &&
+        outTradeNo.startsWith('WP_') &&
+        sellerMatches &&
+        returnedAmount &&
+        isValidTradeAmount(returnedAmount)
+      ) {
+        return {
+          mode: 'CONFIRMING',
+          signatureVerified: true,
+          sessionOwned: false,
+          outTradeNo,
+          tradeNo,
+          order: {
+            outTradeNo,
+            tradeNo: tradeNo || null,
+            subject: '圣诞星愿 · 单设备永久解锁通行证',
+            totalAmount: returnedAmount,
+            businessState: 'PENDING_PAYMENT',
+            tradeStatus: 'WAIT_BUYER_PAY',
+          },
+        };
+      }
       return { mode: 'UNVERIFIED' };
     }
 
@@ -879,12 +908,20 @@ export function createWebpayService({ config, repository, alipaySdk, logger = co
     try {
       rawResult = await sdk.exec('alipay.trade.query', { bizContent }, { validateSign: true });
     } catch (error) {
-      logger.warn?.(`recoverDevicePass query error: ${error.message}`);
+      const msg = String(error?.message || '');
+      const isSignError =
+        msg.includes('验签失败') ||
+        String(error?.code || '').includes('signature') ||
+        msg.includes('error:0909006C') ||
+        msg.includes('ERR_OSSL');
+      logger.warn?.(`recoverDevicePass query error: ${isSignError ? 'ALIPAY_RESPONSE_SIGN_FAILED' : error.message}`);
       return {
         ok: false,
         status: 502,
-        code: 'QUERY_UNAVAILABLE',
-        message: '暂无法连接支付宝查询该订单，请稍后重试',
+        code: isSignError ? 'ALIPAY_RESPONSE_SIGN_FAILED' : 'QUERY_UNAVAILABLE',
+        message: isSignError
+          ? '支付宝响应验签失败，请核对后端环境变量 ALIPAY_PUBLIC_KEY 是否为该应用的「支付宝公钥」'
+          : '暂无法连接支付宝查询该订单，请稍后重试',
       };
     }
 
