@@ -316,23 +316,51 @@ async function bootGate() {
   gate.hidden = false;
   refreshPendingButton();
 
+  // Silently warm up Render free-tier backend while user reads the unlock card.
+  fetch(`${API_BASE}/health`, { method: 'GET', mode: 'cors' }).catch(() => {});
+
+  async function requestOrderWithRetry() {
+    const maxAttempts = 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (attempt === 1) {
+        showStatus('正在创建订单并拉起支付宝收银台（首次唤醒后端可能需要 15–30 秒）...');
+      } else {
+        showStatus('支付服务刚刚唤醒，正在自动重试创建订单，请稍候...');
+      }
+      try {
+        const result = await fetchJsonWithTimeout(
+          `${API_BASE}/api/webpay/orders`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Device-Id': getOrCreateDeviceId(),
+            },
+            body: JSON.stringify({ packageId: PACKAGE_ID }),
+          },
+          60000
+        );
+        if (result.response.status >= 502 && result.response.status <= 504 && attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 2500));
+          continue;
+        }
+        return result;
+      } catch (err) {
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 2500));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw new Error('ORDER_REQUEST_EXHAUSTED');
+  }
+
   payButton?.addEventListener('click', async () => {
     if (unlocked) return;
     payButton.disabled = true;
-    showStatus('正在创建订单并拉起支付宝收银台（首次唤醒后端可能需要 15–30 秒）...');
     try {
-      const { response, data } = await fetchJsonWithTimeout(
-        `${API_BASE}/api/webpay/orders`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Device-Id': getOrCreateDeviceId(),
-          },
-          body: JSON.stringify({ packageId: PACKAGE_ID }),
-        },
-        45000
-      );
+      const { response, data } = await requestOrderWithRetry();
       if (!response.ok || !data.paymentHtml) {
         showError(data.message || '创建支付订单失败，请稍后重试。');
         payButton.disabled = false;
@@ -348,7 +376,7 @@ async function bootGate() {
         payButton.disabled = false;
       }
     } catch {
-      showError('无法连接支付服务，请确认网络畅通后重试。');
+      showError('支付服务唤醒较慢或当前网络波动，请稍等几秒后再点一次。');
       payButton.disabled = false;
     }
   });
