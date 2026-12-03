@@ -120,16 +120,38 @@ async function verifyPassWithServer(token, timeoutMs = 8000) {
   return data;
 }
 
+function detectClientInfo() {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isInAppBrowser =
+    /MicroMessenger|QQ\/|Weibo|ByteLocale|aweme|BytedanceWebview|DingTalk/i.test(ua);
+  const isTouchMac =
+    typeof navigator !== 'undefined' &&
+    navigator.maxTouchPoints > 1 &&
+    /Macintosh/i.test(ua);
+  const isMobile =
+    /Android|iPhone|iPod|iPad|HarmonyOS|Mobile|Windows Phone|BlackBerry|Opera Mini|IEMobile/i.test(
+      ua
+    ) || isTouchMac;
+  return { isMobile, isInAppBrowser };
+}
+
+function cleanupSubmitForms() {
+  document.querySelectorAll('[data-alipay-submit-form="1"]').forEach((el) => el.remove());
+}
+
 function submitAlipayForm(paymentHtml) {
+  cleanupSubmitForms();
   const container = document.createElement('div');
+  container.setAttribute('data-alipay-submit-form', '1');
   container.innerHTML = paymentHtml;
   container.style.position = 'fixed';
+  container.style.left = '-9999px';
   container.style.top = '0';
-  container.style.left = '0';
-  container.style.width = '100%';
-  container.style.height = '100%';
-  container.style.zIndex = '9999';
-  container.style.background = '#ffffff';
+  container.style.width = '1px';
+  container.style.height = '1px';
+  container.style.overflow = 'hidden';
+  container.style.opacity = '0';
+  container.style.pointerEvents = 'none';
   document.body.appendChild(container);
   const form = container.querySelector('form');
   if (form) {
@@ -144,6 +166,8 @@ const gate = document.getElementById('auth-gate');
 const card = gate?.querySelector('.gate-card');
 const template = document.getElementById('app-template');
 const payButton = document.getElementById('gate-pay-btn');
+const payDesc = document.getElementById('gate-pay-desc');
+const inAppTip = document.getElementById('gate-inapp-tip');
 const checkPendingButton = document.getElementById('gate-check-pending');
 const statusEl = document.getElementById('gate-status');
 const errorEl = document.getElementById('gate-error');
@@ -153,6 +177,7 @@ const orderInput = document.getElementById('gate-order-input');
 const recoverSubmit = document.getElementById('gate-recover-submit');
 
 let unlocked = false;
+let autoCheckingPending = false;
 
 function showStatus(message) {
   if (!statusEl) return;
@@ -176,6 +201,7 @@ function showError(message) {
 async function unlockApp({ instant = false } = {}) {
   if (unlocked) return;
   unlocked = true;
+  cleanupSubmitForms();
 
   if (template) {
     document.body.insertBefore(template.content.cloneNode(true), gate);
@@ -203,13 +229,13 @@ function refreshPendingButton() {
   }
 }
 
-async function verifyOrderAndUnlock(orderNo) {
+async function verifyOrderAndUnlock(orderNo, { silent = false } = {}) {
   const cleanOrderNo = String(orderNo || '').trim();
   if (!cleanOrderNo) {
-    showError('请输入商户订单号（WP_...）或支付宝交易号。');
+    if (!silent) showError('请输入商户订单号（WP_...）或支付宝交易号。');
     return false;
   }
-  showStatus('正在向支付宝核验订单支付状态，请稍候...');
+  if (!silent) showStatus('正在向支付宝核验订单支付状态，请稍候...');
   try {
     const payload = cleanOrderNo.startsWith('WP_')
       ? { outTradeNo: cleanOrderNo }
@@ -224,7 +250,7 @@ async function verifyOrderAndUnlock(orderNo) {
         },
         body: JSON.stringify(payload),
       },
-      25000
+      silent ? 12000 : 25000
     );
     if (response.ok && data.businessState === 'PAID' && data.devicePassToken) {
       saveVerifiedPass({
@@ -237,11 +263,27 @@ async function verifyOrderAndUnlock(orderNo) {
       await unlockApp();
       return true;
     }
-    showError(data.message || '暂未查询到该订单的已支付记录，如刚完成付款请稍等几秒后重试。');
+    if (!silent) {
+      showError(data.message || '暂未查询到该订单的已支付记录，如刚完成付款请稍等几秒后重试。');
+    }
     return false;
   } catch {
-    showError('暂时无法连接支付验证服务（首次唤醒可能需要 15–30 秒），请稍后再试。');
+    if (!silent) {
+      showError('暂时无法连接支付验证服务（首次唤醒可能需要 15–30 秒），请稍后再试。');
+    }
     return false;
+  }
+}
+
+async function tryAutoVerifyPendingOrder() {
+  if (unlocked || autoCheckingPending) return;
+  const pendingOrder = safeStorageGet(PENDING_ORDER_KEY);
+  if (!pendingOrder) return;
+  autoCheckingPending = true;
+  try {
+    await verifyOrderAndUnlock(pendingOrder, { silent: true });
+  } finally {
+    autoCheckingPending = false;
   }
 }
 
@@ -316,14 +358,48 @@ async function bootGate() {
   gate.hidden = false;
   refreshPendingButton();
 
+  const { isMobile, isInAppBrowser } = detectClientInfo();
+  if (isInAppBrowser && inAppTip) {
+    inAppTip.textContent =
+      '提示：当前在微信或 App 内置浏览器中，无法直接拉起支付宝 App。请点击右上角「···」选择「在默认浏览器 / Safari 中打开」后再支付。';
+    inAppTip.hidden = false;
+  } else if (isMobile) {
+    if (payButton) payButton.textContent = '打开支付宝 App 支付 ¥0.99 解锁';
+    if (payDesc) payDesc.textContent = '点击自动跳转支付宝 App，付款完成后返回即解锁';
+  }
+
   // Silently warm up Render free-tier backend while user reads the unlock card.
   fetch(`${API_BASE}/health`, { method: 'GET', mode: 'cors' }).catch(() => {});
 
+  // Clean up submitted forms and auto-check pending order when user switches back from Alipay App.
+  window.addEventListener('pageshow', (event) => {
+    cleanupSubmitForms();
+    if (payButton && !unlocked) payButton.disabled = false;
+    refreshPendingButton();
+    if (event.persisted || safeStorageGet(PENDING_ORDER_KEY)) {
+      void tryAutoVerifyPendingOrder();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !unlocked) {
+      cleanupSubmitForms();
+      if (payButton) payButton.disabled = false;
+      refreshPendingButton();
+      void tryAutoVerifyPendingOrder();
+    }
+  });
+
   async function requestOrderWithRetry() {
     const maxAttempts = 2;
+    const quitUrl = `${window.location.origin}${window.location.pathname}`;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       if (attempt === 1) {
-        showStatus('正在创建订单并拉起支付宝收银台（首次唤醒后端可能需要 15–30 秒）...');
+        showStatus(
+          isMobile
+            ? '正在创建订单并准备跳转支付宝（首次唤醒后端可能需要 15–30 秒）...'
+            : '正在创建订单并拉起支付宝收银台（首次唤醒后端可能需要 15–30 秒）...'
+        );
       } else {
         showStatus('支付服务刚刚唤醒，正在自动重试创建订单，请稍候...');
       }
@@ -336,7 +412,11 @@ async function bootGate() {
               'Content-Type': 'application/json',
               'X-Device-Id': getOrCreateDeviceId(),
             },
-            body: JSON.stringify({ packageId: PACKAGE_ID }),
+            body: JSON.stringify({
+              packageId: PACKAGE_ID,
+              clientType: isMobile ? 'mobile' : 'pc',
+              quitUrl,
+            }),
           },
           60000
         );
@@ -370,7 +450,11 @@ async function bootGate() {
         safeStorageSet(PENDING_ORDER_KEY, data.order.outTradeNo);
         refreshPendingButton();
       }
-      showStatus('订单已创建，正在跳转支付宝收银台...');
+      showStatus(
+        data.paymentChannel === 'wap'
+          ? '订单已创建，正在跳转支付宝 App 收银台...'
+          : '订单已创建，正在跳转支付宝收银台...'
+      );
       if (!submitAlipayForm(data.paymentHtml)) {
         showError('未能打开支付宝支付表单，请稍后重试。');
         payButton.disabled = false;

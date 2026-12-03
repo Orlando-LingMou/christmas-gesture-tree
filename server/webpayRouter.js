@@ -105,13 +105,22 @@ export function createWebpayRouter({ config, webpayService, webpayRepository }) 
   });
 
   // Catalog metadata (no secrets)
-  router.get('/api/webpay/catalog', (_req, res) => {
+  router.get('/api/webpay/catalog', async (req, res) => {
+    const mobileWap =
+      req.query?.probe === '1' && typeof webpayService.resolveMobileWapSupport === 'function'
+        ? await webpayService.resolveMobileWapSupport({
+            forceRefresh: req.query?.refresh === '1',
+          })
+        : typeof webpayService.getWapSupportStatus === 'function'
+          ? webpayService.getWapSupportStatus()
+          : { supported: null, reason: 'UNAVAILABLE', mode: 'auto' };
     return res.status(200).json({
       mode: config.alipay.mode,
       payPath: config.webpay.payPath,
       returnPath: config.webpay.returnPath,
       returnUrl: config.webpay.returnUrl,
       notifyConfigured: Boolean(config.webpay.notifyUrl),
+      mobileWap,
       catalog: webpayService.catalog,
     });
   });
@@ -143,10 +152,16 @@ export function createWebpayRouter({ config, webpayService, webpayRepository }) 
   router.post('/api/webpay/orders', async (req, res) => {
     const sessionToken = getOrCreateSessionToken(req, res, isHttps);
     const packageId = req.body?.packageId || 'device-pass';
+    const clientType = req.body?.clientType || 'auto';
+    const quitUrl = req.body?.quitUrl || '';
+    const userAgent = req.headers['user-agent'] || '';
     try {
       const result = await webpayService.createPagePayOrder({
         packageId,
         sessionToken,
+        clientType,
+        userAgent,
+        quitUrl,
       });
       if (!result.ok) {
         return res.status(result.status).json({
@@ -157,6 +172,9 @@ export function createWebpayRouter({ config, webpayService, webpayRepository }) 
       return res.status(200).json({
         order: result.order,
         paymentHtml: result.paymentHtml,
+        paymentMethod: result.paymentMethod,
+        paymentChannel: result.paymentChannel,
+        wapSupport: result.wapSupport,
         returnUrl: result.returnUrl,
       });
     } catch (error) {

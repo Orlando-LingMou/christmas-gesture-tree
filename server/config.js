@@ -196,6 +196,12 @@ export function loadConfig(env = process.env) {
       ? Number(env.WEBPAY_RECONCILE_INTERVAL_MS)
       : 15000;
 
+  const rawMobileMode = (env.ALIPAY_WEBPAY_MOBILE_MODE || 'auto').trim().toLowerCase();
+  const mobileMode =
+    rawMobileMode === 'wap' || rawMobileMode === 'page' || rawMobileMode === 'auto'
+      ? rawMobileMode
+      : 'auto';
+
   return {
     host,
     port,
@@ -219,6 +225,7 @@ export function loadConfig(env = process.env) {
       notifyUrl,
       frontendUrl,
       devicePassSecret,
+      mobileMode,
       dbPath: env.WEBPAY_DB_PATH
         ? path.resolve(PROJECT_ROOT, env.WEBPAY_DB_PATH)
         : path.join(PROJECT_ROOT, 'data', 'webpay-orders.sqlite'),

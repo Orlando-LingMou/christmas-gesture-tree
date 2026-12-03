@@ -116,14 +116,212 @@ function generateOutRequestNo() {
   return `REF_${Date.now()}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
 }
 
-export function createWebpayService({ config, repository, alipaySdk, logger = console }) {
+const MOBILE_PROBE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+
+export function isMobileUserAgent(userAgent) {
+  if (typeof userAgent !== 'string' || !userAgent) return false;
+  return /Android|iPhone|iPod|iPad|HarmonyOS|Mobile|Windows Phone|BlackBerry|Opera Mini|IEMobile/i.test(
+    userAgent
+  );
+}
+
+function sanitizeQuitUrl(rawUrl, fallbackUrl) {
+  const candidates = [rawUrl, fallbackUrl];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || !candidate.trim()) continue;
+    try {
+      const parsed = new URL(candidate.trim());
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.toString();
+      }
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return '';
+}
+
+function decodeHtmlAttr(value) {
+  return String(value || '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function parseAlipayPostForm(html) {
+  if (typeof html !== 'string') return null;
+  const actionMatch = html.match(/action="([^"]+)"/i);
+  if (!actionMatch) return null;
+  const actionUrl = actionMatch[1].replace(/&amp;/g, '&');
+  const fields = new URLSearchParams();
+  for (const m of html.matchAll(/<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"/gi)) {
+    fields.append(m[1], decodeHtmlAttr(m[2]));
+  }
+  return { actionUrl, fields };
+}
+
+export function createWebpayService({
+  config,
+  repository,
+  alipaySdk,
+  probeWapPay,
+  logger = console,
+}) {
   const sdk = alipaySdk || createAlipaySdkClient(config);
+  const mobileMode = config?.webpay?.mobileMode || 'auto';
   const devicePassSecret =
     config?.webpay?.devicePassSecret ||
     crypto
       .createHmac('sha256', config.alipay.privateKey)
       .update(`christmas-gesture-tree:device-pass:v1:${config.alipay.appId}`)
       .digest('hex');
+
+  let wapProbeCache = null;
+
+  async function defaultProbeWapPay() {
+    if (typeof sdk.pageExec !== 'function') {
+      return { supported: false, reason: 'SDK_NO_PAGE_EXEC' };
+    }
+    const probeOptions = {
+      returnUrl: config.webpay.returnUrl,
+      bizContent: {
+        out_trade_no: `WP_CAP_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        total_amount: '0.01',
+        subject: '圣诞星愿手机支付检测',
+        product_code: 'QUICK_WAP_WAY',
+      },
+    };
+    const quitUrl = sanitizeQuitUrl(config?.webpay?.frontendUrl, '');
+    if (quitUrl) {
+      probeOptions.bizContent.quit_url = quitUrl;
+    }
+    let formHtml;
+    try {
+      formHtml = sdk.pageExec('alipay.trade.wap.pay', 'POST', probeOptions);
+    } catch {
+      return { supported: false, reason: 'WAP_SIGN_FAILED' };
+    }
+    const parsed = parseAlipayPostForm(formHtml);
+    if (!parsed) {
+      return { supported: false, reason: 'WAP_FORM_INVALID' };
+    }
+    let actionHost = '';
+    try {
+      actionHost = new URL(parsed.actionUrl).hostname.toLowerCase();
+    } catch {
+      return { supported: false, reason: 'WAP_ACTION_INVALID' };
+    }
+    if (!actionHost.endsWith('alipay.com') && !actionHost.endsWith('alipaydev.com')) {
+      return { supported: false, reason: 'NON_ALIPAY_GATEWAY' };
+    }
+
+    try {
+      const resp = await fetch(parsed.actionUrl, {
+        method: 'POST',
+        headers: {
+          'User-Agent': MOBILE_PROBE_UA,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        },
+        body: parsed.fields.toString(),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5500),
+      });
+      const location = resp.headers.get('location') || '';
+      if (
+        (resp.status === 301 || resp.status === 302 || resp.status === 303) &&
+        /mobileclientgw|mclient\.alipay|wappaygw/i.test(location) &&
+        !/\/error/i.test(location)
+      ) {
+        const nextUrl = new URL(location, parsed.actionUrl).href;
+        const hopResp = await fetch(nextUrl, {
+          method: 'GET',
+          headers: {
+            'User-Agent': MOBILE_PROBE_UA,
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(5500),
+        });
+        const buf = await hopResp.arrayBuffer();
+        const utf8 = new TextDecoder('utf-8').decode(buf);
+        const text = utf8.includes('支付宝')
+          ? utf8
+          : new TextDecoder('gb18030').decode(buf);
+        const hasAppLaunch =
+          text.includes('alipays://') ||
+          text.includes('alipay://') ||
+          text.includes('打开支付宝');
+        const hasPermissionError =
+          /ACCESS_FORBIDDEN|insufficient-isv-permissions|INVALID_PRODUCT|产品未签约|未开通|无权使用|无权调用/i.test(
+            text
+          );
+        if (hopResp.status === 200 && hasAppLaunch && !hasPermissionError) {
+          return { supported: true, reason: 'WAP_PROBE_VERIFIED' };
+        }
+        return {
+          supported: false,
+          reason: hasPermissionError ? 'WAP_NOT_SIGNED' : 'WAP_CASHIER_UNVERIFIED',
+        };
+      }
+
+      const buf = await resp.arrayBuffer();
+      const utf8 = new TextDecoder('utf-8').decode(buf);
+      const text = utf8.includes('支付宝') ? utf8 : new TextDecoder('gb18030').decode(buf);
+      if (
+        /ACCESS_FORBIDDEN|insufficient-isv-permissions|INVALID_PRODUCT|产品未签约|未开通|无权使用|无权调用|签约/i.test(
+          text
+        )
+      ) {
+        return { supported: false, reason: 'WAP_NOT_SIGNED' };
+      }
+      return { supported: false, reason: `WAP_GATEWAY_STATUS_${resp.status}` };
+    } catch {
+      return { supported: false, reason: 'WAP_PROBE_TIMEOUT' };
+    }
+  }
+
+  async function resolveMobileWapSupport({ forceRefresh = false } = {}) {
+    if (mobileMode === 'page') {
+      return { supported: false, reason: 'CONFIG_PAGE_ONLY', mode: mobileMode };
+    }
+    if (mobileMode === 'wap') {
+      return { supported: true, reason: 'CONFIG_FORCED_WAP', mode: mobileMode };
+    }
+    const now = Date.now();
+    if (!forceRefresh && wapProbeCache && wapProbeCache.expiresAt > now) {
+      return { ...wapProbeCache.value, cached: true, mode: mobileMode };
+    }
+    const runner = typeof probeWapPay === 'function' ? probeWapPay : defaultProbeWapPay;
+    const outcome = await runner();
+    const normalized = {
+      supported: Boolean(outcome?.supported),
+      reason: String(outcome?.reason || (outcome?.supported ? 'WAP_AVAILABLE' : 'WAP_UNAVAILABLE')),
+      checkedAt: new Date(now).toISOString(),
+    };
+    const ttlMs = normalized.supported ? 30 * 60 * 1000 : 5 * 60 * 1000;
+    wapProbeCache = {
+      value: normalized,
+      expiresAt: now + ttlMs,
+    };
+    return { ...normalized, cached: false, mode: mobileMode };
+  }
+
+  function getWapSupportStatus() {
+    if (mobileMode === 'page') {
+      return { supported: false, reason: 'CONFIG_PAGE_ONLY', mode: mobileMode };
+    }
+    if (mobileMode === 'wap') {
+      return { supported: true, reason: 'CONFIG_FORCED_WAP', mode: mobileMode };
+    }
+    if (wapProbeCache && wapProbeCache.expiresAt > Date.now()) {
+      return { ...wapProbeCache.value, cached: true, mode: mobileMode };
+    }
+    return { supported: null, reason: 'NOT_PROBED_YET', mode: mobileMode };
+  }
 
   function issueDevicePass(order) {
     if (!order || order.businessState !== 'PAID') return null;
@@ -215,7 +413,13 @@ export function createWebpayService({ config, repository, alipaySdk, logger = co
     return Boolean(order && sessionToken && order.sessionToken === sessionToken);
   }
 
-  async function createPagePayOrder({ packageId = 'device-pass', sessionToken }) {
+  async function createPagePayOrder({
+    packageId = 'device-pass',
+    sessionToken,
+    clientType = 'auto',
+    userAgent = '',
+    quitUrl = '',
+  }) {
     if (!sessionToken) {
       return { ok: false, status: 400, code: 'MISSING_SESSION', message: '缺少会话标识' };
     }
@@ -238,6 +442,19 @@ export function createWebpayService({ config, repository, alipaySdk, logger = co
       sessionToken,
     });
 
+    if (typeof sdk.pageExec !== 'function') {
+      throw new Error('AlipaySdk instance does not expose pageExec');
+    }
+
+    const normalizedClient =
+      typeof clientType === 'string' ? clientType.trim().toLowerCase() : 'auto';
+    const isMobileRequest =
+      normalizedClient === 'mobile' ||
+      (normalizedClient !== 'pc' && isMobileUserAgent(userAgent));
+
+    let paymentMethod = 'alipay.trade.page.pay';
+    let paymentChannel = 'page';
+    let wapSupport = null;
     const requestOptions = {
       returnUrl: config.webpay.returnUrl,
       bizContent: {
@@ -251,17 +468,29 @@ export function createWebpayService({ config, repository, alipaySdk, logger = co
       requestOptions.notifyUrl = config.webpay.notifyUrl;
     }
 
-    if (typeof sdk.pageExec !== 'function') {
-      throw new Error('AlipaySdk instance does not expose pageExec');
+    if (isMobileRequest) {
+      wapSupport = await resolveMobileWapSupport();
+      if (wapSupport.supported) {
+        paymentMethod = 'alipay.trade.wap.pay';
+        paymentChannel = 'wap';
+        requestOptions.bizContent.product_code = 'QUICK_WAP_WAY';
+        const safeQuitUrl = sanitizeQuitUrl(quitUrl, config?.webpay?.frontendUrl);
+        if (safeQuitUrl) {
+          requestOptions.bizContent.quit_url = safeQuitUrl;
+        }
+      }
     }
 
-    const paymentHtml = sdk.pageExec('alipay.trade.page.pay', 'POST', requestOptions);
+    const paymentHtml = sdk.pageExec(paymentMethod, 'POST', requestOptions);
 
     return {
       ok: true,
       status: 200,
       order,
       paymentHtml,
+      paymentMethod,
+      paymentChannel,
+      wapSupport,
       returnUrl: config.webpay.returnUrl,
     };
   }
@@ -1000,6 +1229,8 @@ export function createWebpayService({ config, repository, alipaySdk, logger = co
   return {
     catalog: WEBPAY_CATALOG,
     createPagePayOrder,
+    resolveMobileWapSupport,
+    getWapSupportStatus,
     queryTrade,
     handleAsyncNotify,
     verifySyncReturn,

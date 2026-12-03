@@ -32,7 +32,13 @@ function ensureWebpayConfig(config) {
   };
 }
 
-export function createApp({ config, orderRepository, webpayRepository, alipaySdk } = {}) {
+export function createApp({
+  config,
+  orderRepository,
+  webpayRepository,
+  alipaySdk,
+  probeWapPay,
+} = {}) {
   const resolvedConfig = ensureWebpayConfig(config || loadConfig());
   const repository = orderRepository || new SqliteOrderRepository(resolvedConfig.dbPath);
   const wpRepository =
@@ -47,6 +53,7 @@ export function createApp({ config, orderRepository, webpayRepository, alipaySdk
     config: resolvedConfig,
     repository: wpRepository,
     alipaySdk: sdk,
+    probeWapPay,
   });
 
   const app = express();
