@@ -12,9 +12,9 @@ const palette = [
 ].map((color) => new THREE.Color(color));
 const foliage = [6, 7, 8, 9, 13, 6, 7, 10, 0, 8, 14, 9, 12, 11].map((index) => palette[index]);
 const COMPACT_SCALE = .78;
-const SCATTER_RESPONSE = 14;
-const REGROUP_RESPONSE = 10;
-const SCATTER_TURN_RESPONSE = 26;
+const SCATTER_RESPONSE = 20;
+const REGROUP_RESPONSE = 16;
+const SCATTER_TURN_RESPONSE = 36;
 const PHOTO_FOCUS_SPREAD = .33;
 const CROWN_HEIGHT = 4.36;
 const CROWN_BODY_POINTS = 335;
@@ -25,17 +25,17 @@ const CROWN_VERTICES = Array.from({ length: 10 }, (_, index) => {
   return [Math.cos(angle) * radius, Math.sin(angle) * radius];
 });
 
-// Intro choreography timings (seconds)
-const INTRO_FLOOR_START = 0.50;
-const INTRO_FLOOR_END = 1.50;
-const INTRO_TRUNK_START = 1.30;
-const INTRO_TRUNK_END = 2.05;
-const INTRO_TREE_START = 1.90;
-const INTRO_TREE_END = 4.15;
-const INTRO_STAR_START = 4.02;
-const INTRO_STAR_END = 4.88;
-const INTRO_GREETING_AT = 4.32;
-const INTRO_TOTAL = 5.10;
+// Slower, smoothly overlapping intro choreography timings (seconds)
+const INTRO_FLOOR_START = 0.55;
+const INTRO_FLOOR_END = 2.15;
+const INTRO_TRUNK_START = 1.75;
+const INTRO_TRUNK_END = 2.85;
+const INTRO_TREE_START = 2.45;
+const INTRO_TREE_END = 5.85;
+const INTRO_STAR_START = 5.55;
+const INTRO_STAR_END = 6.95;
+const INTRO_GREETING_AT = 6.15;
+const INTRO_TOTAL = 7.40;
 
 const SPIRAL_TURNS = 6.2;
 
@@ -51,7 +51,7 @@ function easeInOutSine(t) {
 
 function easeOutBack(t) {
   const u = clamp(t, 0, 1);
-  const c1 = 1.70158;
+  const c1 = 1.45;
   const c3 = c1 + 1;
   return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
 }
@@ -67,20 +67,22 @@ function computeIntroProgress(elapsed) {
       starScalePop: 1,
       starFlash: 0,
       cometAlpha: 0,
+      ribbonBoost: 0,
       greetingReady: true,
     };
   }
-  const floor = easeOutCubic((elapsed - INTRO_FLOOR_START) / (INTRO_FLOOR_END - INTRO_FLOOR_START));
-  const trunk = easeOutCubic((elapsed - INTRO_TRUNK_START) / (INTRO_TRUNK_END - INTRO_TRUNK_START));
+  const floor = easeInOutSine((elapsed - INTRO_FLOOR_START) / (INTRO_FLOOR_END - INTRO_FLOOR_START));
+  const trunk = easeInOutSine((elapsed - INTRO_TRUNK_START) / (INTRO_TRUNK_END - INTRO_TRUNK_START));
   const tree = easeInOutSine((elapsed - INTRO_TREE_START) / (INTRO_TREE_END - INTRO_TREE_START));
   const rawStar = clamp((elapsed - INTRO_STAR_START) / (INTRO_STAR_END - INTRO_STAR_START), 0, 1);
   const star = easeOutCubic(rawStar);
   const starScalePop = rawStar > 0 ? Math.max(0, easeOutBack(rawStar)) : 0;
   const starFlash = rawStar > 0 && rawStar < 1 ? Math.sin(rawStar * Math.PI) : 0;
   const cometAlpha =
-    tree > 0.005 && tree < 0.998
-      ? Math.sin(Math.min(1, tree * 8) * Math.PI * 0.5) * (1 - clamp((tree - 0.92) / 0.08, 0, 1))
+    tree > 0.004 && tree < 0.998
+      ? Math.sin(Math.min(1, tree * 6) * Math.PI * 0.5) * (1 - clamp((tree - 0.88) / 0.12, 0, 1))
       : 0;
+  const ribbonBoost = 1 - easeInOutSine((elapsed - INTRO_STAR_START) / (INTRO_TOTAL - INTRO_STAR_START));
 
   return {
     active: true,
@@ -91,6 +93,7 @@ function computeIntroProgress(elapsed) {
     starScalePop,
     starFlash,
     cometAlpha,
+    ribbonBoost,
     greetingReady: elapsed >= INTRO_GREETING_AT,
   };
 }
@@ -163,36 +166,45 @@ function particleField(amount, sample, animated = false) {
         float alpha = 1.0;
         float edgeFlare = 0.0;
         if (partKind > 0.5 && partKind < 1.5) {
-          // Trunk / stump grows upward during Phase 3
-          float band = smoothstep(reveal - 0.14, reveal + 0.04, uTrunkProgress);
+          // Trunk / stump grows upward gently during Phase 3
+          float w = 0.24;
+          float e0 = reveal * (1.0 - w);
+          float e1 = e0 + w;
+          float band = smoothstep(e0, e1, uTrunkProgress);
           alpha = band * step(0.001, uTrunkProgress);
-          edgeFlare = uIntroActive * band * (1.0 - smoothstep(reveal + 0.04, reveal + 0.24, uTrunkProgress));
-          p.y -= (1.0 - band) * 0.24 * uIntroActive;
+          edgeFlare = uIntroActive * band * (1.0 - smoothstep(e1, e1 + 0.24, uTrunkProgress)) * (1.0 - smoothstep(0.90, 1.0, uTrunkProgress));
+          p.y -= (1.0 - band) * 0.20 * uIntroActive;
         } else if (partKind >= 1.5 && partKind < 3.5) {
-          // Tree silhouette, foliage, and spiral ribbon grow bottom-to-top during Phase 4
-          float soft = partKind > 2.5 ? 0.035 : 0.085;
-          float band = smoothstep(reveal - soft, reveal + 0.025, uTreeProgress);
+          // Tree silhouette, foliage, and spiral ribbon flow continuously bottom-to-top during Phase 4
+          float w = partKind > 2.5 ? 0.075 : 0.165;
+          float e0 = reveal * (1.0 - w);
+          float e1 = e0 + w;
+          float band = smoothstep(e0, e1, uTreeProgress);
           alpha = band * step(0.001, uTreeProgress);
-          edgeFlare = uIntroActive * band * (1.0 - smoothstep(reveal + 0.02, reveal + 0.16, uTreeProgress));
-          // Slight radial settle + upward lift as the growth frontier passes
+          float trailSpan = partKind > 2.5 ? 0.18 : 0.15;
+          edgeFlare = uIntroActive * band * (1.0 - smoothstep(e1, e1 + trailSpan, uTreeProgress)) * (1.0 - smoothstep(0.92, 1.0, uTreeProgress));
+          // Gentle upward lift & spiral settle as the light wave sweeps past
           float settle = (1.0 - band) * uIntroActive;
-          p.y -= settle * 0.28;
-          p.xz *= 1.0 + settle * 0.10;
+          p.y -= settle * 0.20;
+          p.xz *= 1.0 + settle * 0.065;
         } else if (partKind >= 3.5) {
-          // Concentric floor circles & spiral base expand radially during Phase 2
-          float band = smoothstep(reveal - 0.18, reveal + 0.05, uFloorProgress);
+          // Concentric floor circles & spiral base expand smoothly radially during Phase 2
+          float w = 0.26;
+          float e0 = reveal * (1.0 - w);
+          float e1 = e0 + w;
+          float band = smoothstep(e0, e1, uFloorProgress);
           alpha = band * step(0.001, uFloorProgress);
-          edgeFlare = uIntroActive * band * (1.0 - smoothstep(reveal + 0.05, reveal + 0.28, uFloorProgress));
-          float radialScale = mix(0.25, 1.0, uFloorProgress);
+          edgeFlare = uIntroActive * band * (1.0 - smoothstep(e1, e1 + 0.24, uFloorProgress)) * (1.0 - smoothstep(0.90, 1.0, uFloorProgress));
+          float radialScale = mix(0.24, 1.0, uFloorProgress);
           p.xz *= mix(1.0, radialScale, uIntroActive);
         }
 
         vRevealAlpha = alpha;
-        vTone = mix(tone, vec3(0.88, 0.98, 1.0), edgeFlare * 0.28);
+        vTone = mix(tone, vec3(0.90, 0.98, 1.0), edgeFlare * 0.28);
         vec4 mv = modelViewMatrix * vec4(p, 1.);
         gl_Position = projectionMatrix * mv;
         float outlineGlow = (1. - step(.01, distance(position, dispersed))) * drift * .32;
-        float flareSize = 1.0 + edgeFlare * 0.25;
+        float flareSize = 1.0 + edgeFlare * 0.24;
         gl_PointSize = pixels * size * (.94 + shimmer * .20) * (1. + (.25 + outlineGlow) * spread) * flareSize * step(0.01, alpha);
       }`,
     fragmentShader: `
@@ -227,7 +239,8 @@ function sampleTree(index) {
   let from = [Math.cos(angle) * radius, height * 7.6 - 3.7, Math.sin(angle) * radius];
   let color = foliage[index % foliage.length];
   let size = 2.15 + Math.random() * 2.85;
-  let reveal = height;
+  const spiralPhase = (((angle / TAU) - height * SPIRAL_TURNS) % 1 + 1) % 1;
+  let reveal = clamp(height * 0.935 + spiralPhase * 0.055 + (Math.random() - 0.5) * 0.02, 0.005, 0.995);
   let kind = 2;
 
   if (garland) {
@@ -235,6 +248,7 @@ function sampleTree(index) {
     from = [Math.cos(ribbon) * (cone + .06), from[1], Math.sin(ribbon) * (cone + .06)];
     color = palette[[12, 13, 0, 14, 2][index % 5]];
     size *= 1.48;
+    reveal = height;
     kind = 3;
   }
   if (trunk) {
@@ -599,7 +613,7 @@ export function createScene(host) {
   }
 
   function steer(dx) {
-    targetY += dx * 4.6;
+    targetY += dx * 5.8;
   }
 
   function pick(clientX, clientY) {
@@ -676,7 +690,7 @@ export function createScene(host) {
     const motion = reducedMotion.matches ? 24 : isScatter ? SCATTER_RESPONSE : REGROUP_RESPONSE;
     if (!reducedMotion.matches) {
       clock += elapsed;
-      if (!isScatter) targetY += elapsed * .19;
+      if (!isScatter) targetY += elapsed * (introElapsed !== null ? .28 : .19);
       if (introElapsed !== null) {
         introElapsed += elapsed;
         if (introElapsed >= INTRO_TOTAL) {
@@ -707,7 +721,7 @@ export function createScene(host) {
 
     spiralRibbon.material.uniforms.uTreeProgress.value = intro.tree;
     spiralRibbon.material.uniforms.uIntroActive.value = intro.active ? 1 : 0;
-    spiralRibbon.material.uniforms.opacity.value = (intro.active ? 0.98 : 0.72) * (1 - spread * 0.48);
+    spiralRibbon.material.uniforms.opacity.value = (0.72 + 0.24 * intro.ribbonBoost) * (1 - spread * 0.48);
 
     if (intro.cometAlpha > 0.01) {
       const [cx, cy, cz] = spiralPositionAt(intro.tree);
@@ -728,7 +742,7 @@ export function createScene(host) {
     starFlare.scale.setScalar((2.85 + .55 * shimmer + .75 * spread + intro.starFlash * 1.6) / starSize);
     crownLights.material.uniforms.opacity.value = (.82 + .35 * spread) * starVis;
     crownDust.material.uniforms.opacity.value = (.72 + .35 * spread) * starVis;
-    const turnSpeed = isScatter ? SCATTER_TURN_RESPONSE : 6;
+    const turnSpeed = isScatter ? SCATTER_TURN_RESPONSE : 10;
     cloud.rotation.y = damp(cloud.rotation.y, targetY, turnSpeed, duration);
     cloud.rotation.x = damp(cloud.rotation.x, targetX, turnSpeed, duration);
     inverseRotation.copy(cloud.quaternion).invert();
@@ -827,7 +841,7 @@ function createCanvasScene(host) {
     const duration = still ? .05 : elapsed;
     if (!still) {
       clock += elapsed;
-      if (mode === 'tree') targetY += elapsed * .19;
+      if (mode === 'tree') targetY += elapsed * (introElapsed !== null ? .28 : .19);
       if (introElapsed !== null) {
         introElapsed += elapsed;
         if (introElapsed >= INTRO_TOTAL) introElapsed = null;
@@ -842,7 +856,7 @@ function createCanvasScene(host) {
 
     const isScatter = mode === 'scatter';
     spread = damp(spread, isScatter ? 1 : 0, still ? 22 : isScatter ? SCATTER_RESPONSE : REGROUP_RESPONSE, duration);
-    const turnSpeed = isScatter ? SCATTER_TURN_RESPONSE : 6;
+    const turnSpeed = isScatter ? SCATTER_TURN_RESPONSE : 10;
     x = damp(x, targetX, turnSpeed, duration);
     y = damp(y, targetY, turnSpeed, duration);
     rotation.set(x, y, 0);
@@ -896,7 +910,7 @@ function createCanvasScene(host) {
       if (intro.active && particle.reveal > intro.tree) continue;
       const { from } = particle;
       point.set(from[0], from[1], from[2]).applyQuaternion(quaternion);
-      context.globalAlpha = (intro.active ? 0.92 : 0.65) * (1 - spread * 0.45);
+      context.globalAlpha = (0.65 + 0.25 * intro.ribbonBoost) * (1 - spread * 0.45);
       dot(particle, centerX + point.x * scale, centerY - point.y * scale, particle.size * 1.15);
     }
     if (intro.cometAlpha > 0.01) {
@@ -1015,7 +1029,7 @@ function createCanvasScene(host) {
       if (mode === 'tree') targetX = clamp(targetX + dy * .007, -.55, .55);
     },
     steer(dx) {
-      targetY += dx * 4.6;
+      targetY += dx * 5.8;
     },
     pick(clientX, clientY) {
       const bounds = canvas.getBoundingClientRect();

@@ -63,9 +63,9 @@ export function createPresentationEffects(canvas, greeting) {
     let snowAlpha = 1;
 
     if (presenting && !still && introElapsed !== null) {
-      backdropAlpha = smooth01((introElapsed - 3.15) / 1.65);
-      floorHaloAlpha = smooth01((introElapsed - 0.50) / 0.90) * (1 - backdropAlpha * 0.65);
-      snowAlpha = smooth01((introElapsed - 0.55) / 0.95);
+      backdropAlpha = smooth01((introElapsed - 3.60) / 2.80);
+      floorHaloAlpha = smooth01((introElapsed - 0.55) / 1.35) * (1 - backdropAlpha * 0.65);
+      snowAlpha = smooth01((introElapsed - 0.65) / 1.35);
     }
 
     context.clearRect(0, 0, width, height);
