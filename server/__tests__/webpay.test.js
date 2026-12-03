@@ -90,7 +90,7 @@ function makeRealSdkWithExecStub(config, execHandler) {
   };
 }
 
-async function startWebpayServer({ config, execHandler }) {
+async function startWebpayServer({ config, execHandler, probeWapPay }) {
   const a2mRepo = new SqliteOrderRepository(':memory:');
   const wpRepo = new SqliteWebpayRepository(':memory:');
   const sdk = makeRealSdkWithExecStub(config, execHandler);
@@ -99,6 +99,7 @@ async function startWebpayServer({ config, execHandler }) {
     orderRepository: a2mRepo,
     webpayRepository: wpRepo,
     alipaySdk: sdk,
+    probeWapPay,
   });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -595,6 +596,86 @@ test('single-device ¥0.99 pass issues signed token on confirmed PAID, verifies 
     assert.ok(recovered.devicePassToken);
   } finally {
     await srv.close();
+  }
+});
+
+test('mobile checkout uses alipay.trade.wap.pay when supported and safely falls back to alipay.trade.page.pay when unavailable', async () => {
+  const config = makeWebpayConfig();
+  let probeCalls = 0;
+  const wapSupportedSrv = await startWebpayServer({
+    config,
+    execHandler: async () => ({ code: '10000' }),
+    probeWapPay: async () => {
+      probeCalls += 1;
+      return { supported: true, reason: 'WAP_PROBE_VERIFIED' };
+    },
+  });
+  try {
+    // 1. PC request should stay on alipay.trade.page.pay without triggering WAP probe
+    const pcRes = await fetch(`${wapSupportedSrv.baseUrl}/api/webpay/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Id': 'pc_device_1234567890' },
+      body: JSON.stringify({ packageId: 'device-pass', clientType: 'pc' }),
+    });
+    assert.equal(pcRes.status, 200);
+    const pcData = await pcRes.json();
+    assert.equal(pcData.paymentChannel, 'page');
+    assert.equal(pcData.paymentMethod, 'alipay.trade.page.pay');
+    assert.equal(probeCalls, 0);
+    assert.match(pcData.paymentHtml, /method=alipay\.trade\.page\.pay/);
+    assert.match(pcData.paymentHtml, /FAST_INSTANT_TRADE_PAY/);
+
+    // 2. Mobile request when WAP is supported uses alipay.trade.wap.pay + QUICK_WAP_WAY + quit_url
+    const mobileRes = await fetch(`${wapSupportedSrv.baseUrl}/api/webpay/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Id': 'mobile_device_1234567890',
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) Mobile/15E148 Safari/604.1',
+      },
+      body: JSON.stringify({
+        packageId: 'device-pass',
+        clientType: 'mobile',
+        quitUrl: 'https://orlando-lingmou.github.io/christmas-gesture-tree/',
+      }),
+    });
+    assert.equal(mobileRes.status, 200);
+    const mobileData = await mobileRes.json();
+    assert.equal(mobileData.paymentChannel, 'wap');
+    assert.equal(mobileData.paymentMethod, 'alipay.trade.wap.pay');
+    assert.equal(mobileData.wapSupport?.supported, true);
+    assert.equal(probeCalls, 1);
+    assert.match(mobileData.paymentHtml, /method=alipay\.trade\.wap\.pay/);
+    assert.match(mobileData.paymentHtml, /QUICK_WAP_WAY/);
+    assert.match(mobileData.paymentHtml, /quit_url/);
+  } finally {
+    await wapSupportedSrv.close();
+  }
+
+  // 3. Mobile request when WAP is NOT signed falls back cleanly to alipay.trade.page.pay
+  const wapFallbackSrv = await startWebpayServer({
+    config,
+    execHandler: async () => ({ code: '10000' }),
+    probeWapPay: async () => ({ supported: false, reason: 'WAP_NOT_SIGNED' }),
+  });
+  try {
+    const fallbackRes = await fetch(`${wapFallbackSrv.baseUrl}/api/webpay/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Id': 'mobile_fallback_1234567890',
+      },
+      body: JSON.stringify({ packageId: 'device-pass', clientType: 'mobile' }),
+    });
+    assert.equal(fallbackRes.status, 200);
+    const fallbackData = await fallbackRes.json();
+    assert.equal(fallbackData.paymentChannel, 'page');
+    assert.equal(fallbackData.paymentMethod, 'alipay.trade.page.pay');
+    assert.equal(fallbackData.wapSupport?.supported, false);
+    assert.equal(fallbackData.wapSupport?.reason, 'WAP_NOT_SIGNED');
+    assert.match(fallbackData.paymentHtml, /method=alipay\.trade\.page\.pay/);
+  } finally {
+    await wapFallbackSrv.close();
   }
 });
 

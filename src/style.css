@@ -446,6 +446,18 @@ dialog::backdrop { background: #030918d9; backdrop-filter: blur(10px); }
   white-space: nowrap;
 }
 
+.gate-inapp-tip {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #f3d28466;
+  background: rgba(243, 210, 132, 0.12);
+  color: #ffe7ad;
+  font-size: .79rem;
+  line-height: 1.55;
+  text-align: left;
+}
+
 .gate-actions {
   display: grid;
   gap: 10px;
