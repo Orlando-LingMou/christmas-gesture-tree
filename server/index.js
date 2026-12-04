@@ -59,11 +59,16 @@ export function createApp({
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json());
+  const builtinAllowedOrigins = [
+    'https://christmas-tree010.pages.dev',
+    'https://orlando-lingmou.github.io',
+  ];
   app.use((req, res, next) => {
-    const rawAllowed = (process.env.CORS_ORIGIN || 'https://orlando-lingmou.github.io')
+    const envAllowed = (process.env.CORS_ORIGIN || '')
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean);
+    const rawAllowed = Array.from(new Set([...builtinAllowedOrigins, ...envAllowed]));
     const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     const isLocalOrigin =
       resolvedConfig.alipay.mode === 'sandbox' &&
