@@ -10,7 +10,7 @@ export const PROJECT_ROOT = path.resolve(__dirname, '..');
 export const SANDBOX_GATEWAY = 'https://openapi-sandbox.dl.alipaydev.com/gateway.do';
 export const PRODUCTION_GATEWAY = 'https://openapi.alipay.com/gateway.do';
 export const SANDBOX_SERVICE_ID = 'api_mock_service_id';
-export const DEFAULT_FRONTEND_URL = 'https://orlando-lingmou.github.io/christmas-gesture-tree/';
+export const DEFAULT_FRONTEND_URL = 'https://christmas-tree010.pages.dev/';
 
 function requireNonEmptyString(value, fieldName) {
   if (typeof value !== 'string' || value.trim() === '') {

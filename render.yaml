@@ -24,4 +24,4 @@ services:
       - key: A2M_RESOURCE_PATH
         value: /api/a2m/constellation-blessing
       - key: CORS_ORIGIN
-        value: https://orlando-lingmou.github.io
+        value: https://christmas-tree010.pages.dev,https://orlando-lingmou.github.io
